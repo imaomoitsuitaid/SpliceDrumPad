@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "UpdateChecker.h"
 
 class SpliceDrumPadEditor : public juce::AudioProcessorEditor,
                             public juce::DragAndDropContainer,
@@ -157,6 +158,11 @@ private:
     void refresh();
     void templatesMenu();
     void randomSounds();
+    void refreshUpdate();
+
+    juce::SharedResourcePointer<UpdateChecker> updater;
+    juce::TextButton updateButton;
+    juce::Label updateLabel;
 
     juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, clear { "Clear" }, addLane { "+ Add lane" };
     juce::OwnedArray<juce::TextButton> patternButtons, barButtons;

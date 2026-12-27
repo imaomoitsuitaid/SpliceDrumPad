@@ -12,6 +12,7 @@ SpliceDrumPadProcessor::SpliceDrumPadProcessor (Library* l)
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       library (pick (l, shared)), proj (Project::createDefault())
 {
+    if (l == nullptr) HotReloadCore::beforeSwitch = [] { juce::SharedResourcePointer<Library>()->saveNow(); };
     commands.reserve (32);
     running.reserve (32);
     rebuild();                                                  // no timer yet: hosts also create instances only to look at them

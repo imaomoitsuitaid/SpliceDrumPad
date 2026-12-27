@@ -42,6 +42,8 @@ public:
     void toggleFavourite (const juce::String& path);
     const SampleInfo* find (const juce::String& path) const;
 
+    void saveNow() { props->saveIfNeeded(); }
+
     static juce::File findSpliceFolder();
     juce::AudioFormatManager formats;
 

@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Engine.h"
 #include "Library.h"
+#include "../HotReload/HotReloadCore.h"
 
 class SpliceDrumPadProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
 {

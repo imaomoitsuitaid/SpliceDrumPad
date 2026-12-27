@@ -782,6 +782,19 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     stemsChip.dropped = [unlink] { unlink ("WAV files"); };
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) { c->failed = failed; c->setRepaintsOnMouseActivity (true); c->setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
 
+    addAndMakeVisible (updateButton);
+    addAndMakeVisible (updateLabel);
+    updateLabel.setFont (font (12.0f));
+    updateLabel.setJustificationType (juce::Justification::centredRight);
+    updateButton.setTooltip ("New versions are exchanged while the DAW stays open");
+    updateButton.onClick = [this]
+    {
+        if (updater->getState() == UpdateChecker::State::updateAvailable) updater->downloadAndInstall(); else updater->checkNow();
+    };
+    updater->broadcaster.addChangeListener (this);
+    if (updater->getState() == UpdateChecker::State::idle) updater->checkNow();
+    refreshUpdate();
+
     proc.addChangeListener (this);
     proc.library.addChangeListener (this);
     proc.library.scanOnce();
@@ -798,6 +811,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
 
 SpliceDrumPadEditor::~SpliceDrumPadEditor()
 {
+    updater->broadcaster.removeChangeListener (this);
     proc.removeChangeListener (this);
     proc.library.removeChangeListener (this);
     setLookAndFeel (nullptr);
@@ -805,7 +819,21 @@ SpliceDrumPadEditor::~SpliceDrumPadEditor()
 
 void SpliceDrumPadEditor::changeListenerCallback (juce::ChangeBroadcaster* b)
 {
-    if (b == &proc.library) browser.refresh(); else refresh();
+    if (b == &updater->broadcaster) refreshUpdate();
+    else if (b == &proc.library) browser.refresh();
+    else refresh();
+}
+
+void SpliceDrumPadEditor::refreshUpdate()
+{
+    using S = UpdateChecker::State;
+    const auto st = updater->getState();
+    const bool available = st == S::updateAvailable;
+    updateLabel.setText (st == S::disabled ? juce::String() : updater->getStatusText(), juce::dontSendNotification);
+    updateButton.setButtonText (available ? "Update now" : "Check updates");
+    updateButton.setColour (juce::TextButton::buttonColourId, available ? C::accent.darker (0.3f) : C::panelHi);
+    updateButton.setEnabled (st != S::checking && st != S::downloading);
+    updateButton.setVisible (st != S::disabled);
 }
 
 void SpliceDrumPadEditor::refresh()
@@ -987,6 +1015,10 @@ void SpliceDrumPadEditor::resized()
 
     auto bottom = r.removeFromBottom (22);
     addLane.setBounds (bottom.removeFromRight (100));
+    bottom.removeFromRight (8);
+    updateButton.setBounds (bottom.removeFromRight (104));
+    bottom.removeFromRight (4);
+    updateLabel.setBounds (bottom.removeFromRight (juce::jmin (340, bottom.getWidth() / 2)));
     status.setBounds (bottom);
     r.removeFromBottom (6);
     browser.setBounds (r.removeFromLeft (318));

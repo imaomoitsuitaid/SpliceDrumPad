@@ -1,0 +1,40 @@
+# Splice Drum Pad
+
+ダウンロード済みの Splice 素材を並べて、ドラムパターンを打ち込むプラグイン（VST3 / 単体アプリ、Windows）。JUCE 8 で作っています。
+素材そのものは入っていません。PC にあるファイルをその場で読みます。
+
+## 使い方
+
+| やりたいこと | 操作 |
+|---|---|
+| 素材フォルダ | 最初は `Documents\Splice\Samples\packs` を自動で探します。左上のボタンで変更、新しくダウンロードした時は「Rescan」 |
+| 音を選ぶ | 右でトラックを選び、左の一覧をクリック（押すたびに鳴ります）。↑↓キーで次々に試せます。一覧からトラックへドラッグもできます |
+| 絞り込み | 種類のボタン、検索（スペース区切り）、☆ の「Favorites only」、余韻が短い音だけの「Dry only」 |
+| 打ち込み | マス目をクリックでオン／オフ、横になぞると続けて入力。マウスホイールで強さ、右クリックで連打（1 マスに 2〜8 発） |
+| パターン | A〜H の 8 個、1 / 2 / 4 小節。Shift を押しながら A〜H で今のパターンをコピー。「Patterns...」に出だしの型 |
+| 音の調整 | Volume、Pan、Pitch、Start、Length。「Make dry」は 90 ms で切ってドライにします。Length で微調整 |
+| ループ素材 | 自動でテンポに合わせます（音の高さはそのまま）。マス目をオフにした所だけ鳴らなくなります。速さが合わない時は「Loop」で長さを指定 |
+| ランダム | トラックのサイコロで 1 つだけ、「Random sounds」で全部。パターンはそのまま。鍵を閉めたトラックは変わりません。絞り込みはランダムにも効きます |
+| 書き出し | 右上の「MIDI」「WAV」「WAV x lanes」を DAW へドラッグ。MIDI はこのプラグインを挿したトラックに置きます。ファイルは `Documents\Splice Drum Pad` に残ります |
+
+「Play with DAW」がオンの間は、DAW の再生に合わせてパターンが鳴ります。書き出したものを置くと二重に鳴るので、ドラッグした時に自動でオフになります。
+
+MIDI キーボードでは C2（ノート 36）から上へ、トラックの順に鳴ります。書き出した MIDI では、ループのトラックだけチャンネル 11〜16 を使います（音の高さが「ループの何マス目か」を表します）。
+
+## ビルド
+
+`main` に push すると GitHub Actions が Windows 用インストーラーを作ります。`VERSION` の番号を上げると Release として公開します。
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+## テスト
+
+```bash
+cmake -B build-test -DSDP_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-test --target PluginTest HostTest SpliceDrumPad_VST3
+./build-test/PluginTest_artefacts/Release/PluginTest work screenshot.png
+./build-test/HostTest_artefacts/Release/HostTest "build-test/SpliceDrumPad_artefacts/Release/VST3/Splice Drum Pad.vst3"
+```

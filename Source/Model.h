@@ -1,0 +1,76 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_data_structures/juce_data_structures.h>
+#include <array>
+#include <memory>
+#include <vector>
+
+// ============================================================================
+//  What the user edits: lanes (one sound each) and patterns A-H.
+//  Plain values, so undo is a copy and the audio thread gets its own snapshot.
+// ============================================================================
+enum class Kind { kick, snare, clap, hat, openHat, cymbal, tom, perc, drumLoop, topLoop, fill, fx, other };
+constexpr int numKinds = 13;
+
+inline const char* kindName (Kind k)
+{
+    static const char* n[] = { "Kick", "Snare", "Clap", "Hat", "Open hat", "Cymbal", "Tom", "Perc", "Drum loop", "Top loop", "Fill", "FX", "Other" };
+    return n[(int) k];
+}
+
+constexpr int maxLanes = 12, numPatterns = 8, maxSteps = 64, firstNote = 36;
+// Slices of the n-th loop lane travel over MIDI as notes 36.. on channel 11 + n.
+constexpr int firstLoopChannel = 11, maxLoopChannels = 6;
+
+struct Step
+{
+    juce::uint8 vel = 0, roll = 1;                              // vel 0 = off; roll = hits inside the step
+    bool operator== (const Step& o) const { return vel == o.vel && roll == o.roll; }
+};
+
+struct Lane
+{
+    Kind kind = Kind::perc;
+    juce::String path;
+    bool loop = false;                                          // follows the tempo; each step plays its own slice
+    int loopSteps = 0;                                          // length of the loop in 16ths, 0 = automatic
+    float volume = 0.0f, pan = 0.0f, pitch = 0.0f;              // dB, -1..1, semitones
+    float start = 0.0f, length = 1.0f;                          // 0..1; length 1 = to the end of the file
+    bool reverse = false, mute = false, solo = false, lock = false;
+};
+
+struct Pattern
+{
+    int bars = 2;
+    std::array<std::array<Step, maxSteps>, maxLanes> steps {};
+    int numSteps() const { return bars * 16; }
+};
+
+struct Project
+{
+    std::vector<Lane> lanes;
+    std::array<Pattern, numPatterns> patterns;
+    int current = 0;
+    float swing = 0.0f, master = 0.0f;                          // 0..1, dB
+    double bpm = 176.0;                                         // used while the DAW is stopped; follows the DAW
+    bool followHost = true;                                     // play the pattern when the DAW plays
+
+    Pattern& pattern()             { return patterns[(size_t) current]; }
+    const Pattern& pattern() const { return patterns[(size_t) current]; }
+
+    static Project createDefault();
+    juce::ValueTree toTree() const;
+    static Project fromTree (const juce::ValueTree&);
+
+    // MIDI channel for the slices of a loop lane, 0 if there are too many loops
+    int loopChannel (int lane) const
+    {
+        int n = 0;
+        for (int i = 0; i < lane; ++i) n += lanes[(size_t) i].loop ? 1 : 0;
+        return n < maxLoopChannels ? firstLoopChannel + n : 0;
+    }
+};
+
+// "length" knob to seconds: 20 ms .. 2 s, then the whole file
+inline double lengthToSeconds (float v)  { return v >= 0.999f ? 1.0e6 : 0.02 * std::pow (100.0, (double) v); }
+inline float  secondsToLength (double s) { return (float) juce::jlimit (0.0, 1.0, std::log (juce::jmax (0.02, s) / 0.02) / std::log (100.0)); }

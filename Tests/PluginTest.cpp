@@ -1,0 +1,425 @@
+// Checks the plug-in without a DAW: names, timing, tempo following, export, editor.
+//   PluginTest <work folder> [screenshot.png] [folder with real samples]
+#include "PluginEditor.h"
+#include <cstdio>
+#include <iostream>
+
+static int failures = 0;
+static void check (bool ok, const juce::String& what) { std::cout << (ok ? "[OK]   " : "[FAIL] ") << what << std::endl; if (! ok) ++failures; }
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+// ---- synthetic sounds ----
+static juce::AudioBuffer<float> hitSound (double sr, double seconds, double decay, float freq, bool noise)
+{
+    juce::AudioBuffer<float> b (1, (int) (sr * seconds));
+    juce::Random r (5);
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const double t = i / sr;
+        b.setSample (0, i, (float) (std::exp (-t / decay) * 0.8 * (noise ? r.nextFloat() * 2.0f - 1.0f : std::cos (6.28318 * freq * t))));
+    }
+    return b;
+}
+
+static juce::AudioBuffer<float> loopSound (double sr, double bpm, int steps, const juce::Array<int>& at)
+{
+    juce::AudioBuffer<float> b (1, (int) std::round (steps * 15.0 / bpm * sr));
+    b.clear();
+    const auto h = hitSound (sr, 0.12, 0.02, 900.0f, true);
+    for (int s : at)
+    {
+        const int pos = (int) std::round (s * 15.0 / bpm * sr);
+        b.addFrom (0, pos, h, 0, 0, juce::jmin (h.getNumSamples(), b.getNumSamples() - pos));
+    }
+    return b;
+}
+
+static juce::File put (const juce::File& root, const juce::String& rel, const juce::AudioBuffer<float>& b, double sr)
+{
+    const auto f = root.getChildFile (rel);
+    juce::AudioBuffer<float> st (2, b.getNumSamples());
+    for (int c = 0; c < 2; ++c) st.copyFrom (c, 0, b, 0, 0, b.getNumSamples());
+    writeWav (f, st, sr);
+    return f;
+}
+
+static juce::Array<int> onsets (const juce::AudioBuffer<float>& b, double sr, float threshold = 0.12f)
+{
+    juce::Array<int> out;
+    int quietUntil = 0;
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        if (i >= quietUntil && std::abs (b.getSample (0, i)) > threshold)
+        {
+            out.add (i);
+            quietUntil = i + (int) (sr * 0.05);
+        }
+    return out;
+}
+
+struct Head : public juce::AudioPlayHead
+{
+    double ppq = 0, bpm = 120; bool playing = false;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setBpm (bpm); p.setPpqPosition (ppq); p.setIsPlaying (playing);
+        return p;
+    }
+};
+
+// Plays through processBlock like a DAW, with uneven block sizes.
+static juce::AudioBuffer<float> play (SpliceDrumPadProcessor& p, double sr, double bpm, double startPpq, double seconds, const juce::MidiMessageSequence* midi = nullptr)
+{
+    Head head; head.bpm = bpm; head.playing = true;
+    p.setPlayHead (&head);
+    p.prepareToPlay (sr, 1024);
+    juce::AudioBuffer<float> out (2, (int) (seconds * sr));
+    out.clear();
+    juce::Random r (3);
+    for (int i = 0; i < out.getNumSamples();)
+    {
+        const int n = juce::jmin (r.nextInt ({ 33, 1024 }), out.getNumSamples() - i);
+        head.ppq = startPpq + i * bpm / 60.0 / sr;
+        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, n);
+        juce::MidiBuffer m;
+        if (midi != nullptr)
+            for (auto* e : *midi)
+            {
+                const auto at = (int) std::floor (e->message.getTimeStamp() / 960.0 * 60.0 / bpm * sr + 0.5) - i;
+                if (at >= 0 && at < n) m.addEvent (e->message, at);
+            }
+        p.processBlock (part, m);
+        i += n;
+    }
+    p.setPlayHead (nullptr);
+    return out;
+}
+
+static float difference (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+{
+    float d = 0;
+    for (int i = 0; i < juce::jmin (a.getNumSamples(), b.getNumSamples()); ++i) d = juce::jmax (d, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+    return d;
+}
+
+static void testNames()
+{
+    struct N { const char* path; double secs; Kind kind; bool loop; };
+    // file names as Splice delivers them
+    const N list[] = {
+        { "Chip Drums 2/Hihats/BULLYFINGER_hihat_oneshot_chiptune_video_game_23.wav", 0.2, Kind::hat, false },
+        { "Chip Drums 2/Kicks/BULLYFINGER_kick_oneshot_chiptune_video_game_47.wav", 0.7, Kind::kick, false },
+        { "Chip Drums 2/Snares/BULLYFINGER_noise_snare_oneshot_chiptune_video_game_21.wav", 0.3, Kind::snare, false },
+        { "Cookin Kicks/Cookin_Kicks/DBM_CK_KICK_25.wav", 0.2, Kind::kick, false },
+        { "Brooklyn Breaks/Loops/Grooves/SO_BR_120_drum_loop_perc_birch.wav", 16.0, Kind::topLoop, true },
+        { "Chiptune/SM_White_Label_-_Chiptune_-_Wav/drum_loops/ct_drm128_noisey_top.wav", 7.5, Kind::topLoop, true },
+        { "Chiptune/SM_White_Label_-_Chiptune_-_Wav/drum_loops/ct_drm128_teezy_ful.wav", 7.5, Kind::drumLoop, true },
+        { "D&amp;B DNA/Prime_Loops_-_D_B_DNA/Drum_Loops/Bpm170_Gentle_Rides.wav", 2.8, Kind::topLoop, true },
+        { "D&amp;B DNA/Prime_Loops_-_D_B_DNA/Drum_Loops/Bpm172_Holde_Drums.wav", 2.8, Kind::drumLoop, true },
+        { "Deep Percussion/Loops/Perc_Loops/SS_DE_180_perc_loop_green_fatick.wav", 10.7, Kind::topLoop, true },
+        { "DnB Drums/DnB_Drums_-_Zenhiser/_DNBDRUMS_-_Loops_-_Drum_Beats/007_c__Drum_Beat_170bpm_-_DNBDRUMS_Zenhiser.wav", 11.3, Kind::drumLoop, true },
+        { "Drunken Kong/Drum_Hits/Kicks/16_AT_Drunken_Kong_-_Kick_G.wav", 1.0, Kind::kick, false },
+        { "Epic Trance Drops/Epic_Trance_Drops_-_Zenhiser/ETD_-_Drum_Sounds_-_04_Snares/030_Snare_-_ETD_Zenhiser.wav", 0.3, Kind::snare, false },
+        { "High & Tight/High___Tight__fixed_/Loops/DSC__110_drum_break_pulse_lofi.wav", 2.2, Kind::drumLoop, true },
+        { "Ice Cream - Hyperpop/Function_Loops_-_Ice_Cream_-_Hyperpop/FL_HP_Drum_Loops/FL_HP_Jungle_Drum_Loop_Full_Fast_180.wav", 10.7, Kind::drumLoop, true },
+        { "Indie Space Station/DrumPerc_One_Shots/Percussion/ORBIT_Perc_Triangle_Clean.wav", 4.8, Kind::perc, false },
+        { "KJ Sawka The Basement Recordings Vol. 1/kj_sawka_br_vol_1_170_bpm_beat_folder/KJS_170bpm_Straight_Dnb_Beats/KJS_BR1_170bpm_2Bar_Straight_Dnb_1.wav", 2.8, Kind::drumLoop, true },
+        { "Live Hip-Hop Drums/LiveHip-HopDrums_TL/Fills/85_NatalFill_TL_08.wav", 2.8, Kind::fill, true },
+        { "Mat Zo's Mad Zoo Drums Vol. 1/MAT_ZO_sample_pack/MAT_ZO_drum_loops/MAT_ZO_drum_loop_80_172.wav", 5.6, Kind::drumLoop, true },
+        { "Night Stream - Lofi Hip Hop/Function_Loops_-_Night_Stream_Lofi_Hiphop/FL_LOFI_Drum_One_Shots/FL_LOFI_Kit09_Kick_One_Shot.wav", 0.7, Kind::kick, false },
+        { "Future House Music 2/Bass_Oneshots_G/Bass_09.wav", 1.9, Kind::other, false },
+        { "EXPLORE - Surfing Pack 3/MUSIC_LOOPS/EXPLORE_CHORDS_2.wav", 26.0, Kind::other, true },
+        { "Psystyle - Psytrance Vs. Rawstyle/Loops/Bass_Fills/PM_PS_150_Bass_Fill_Loop_Eater_F.wav", 0.8, Kind::other, false },
+        { "Future Space/Effects/Sweeps/ORBIT_Sweep_Down_Glitter.wav", 12.0, Kind::fx, false },
+        { "Nu-Skool Breaks/Demo_Kits/Kit_4_Enough__Dm_139BPM_/Kit_4_NSB_Rides_Loop_Dm_139.wav", 3.45, Kind::topLoop, true },
+        { "Office Building/PaperRip_AP1.1262.wav", 1.4, Kind::other, false },
+        { "Coastal Vibes Reggaeton with El Dusty/One_Shots/Fills/SO_CV_drum_fill_timbale_roll_filter_dub_echo.wav", 5.4, Kind::fill, false },
+    };
+    int bad = 0;
+    for (auto& n : list)
+    {
+        const auto c = classify (n.path, n.secs);
+        if (c.kind != n.kind || c.loop != n.loop) { ++bad; std::cout << "         " << n.path << " -> " << kindName (c.kind) << (c.loop ? " (loop)" : "") << std::endl; }
+    }
+    check (bad == 0, "kinds from " + juce::String ((int) std::size (list)) + " real file names (" + juce::String (bad) + " wrong)");
+    check (tempoFromName ("MAT_ZO_drum_loop_80_172.wav") == 172 && tempoFromName ("ct_drm128_teezy_ful.wav") == 128 && tempoFromName ("007_c__Drum_Beat_170bpm_-_X.wav") == 170
+           && tempoFromName ("Bpm129_Mixer_03.wav") == 129 && tempoFromName ("85_NatalFill_TL_08.wav") == 85 && tempoFromName ("BULLYFINGER_kick_47.wav") == 0, "tempo from file names");
+    check (guessLoopSteps ("x_172.wav", 5.581) == 64 && guessLoopSteps ("x_172.wav", 2.791) == 32 && guessLoopSteps ("beat.wav", 1.846) == 16, "length of loops");
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const juce::File work = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "test-work");
+    work.deleteRecursively();
+    const auto root = work.getChildFile ("packs");
+    const double sr = 48000.0;
+    testNames();
+
+    const auto kick  = put (root, "A/Kicks/a_kick_1.wav", hitSound (44100, 0.4, 0.08, 60, false), 44100);
+    put (root, "A/Kicks/a_kick_2.wav", hitSound (44100, 0.4, 0.08, 80, false), 44100);
+    const auto snare = put (root, "A/Snares/a_snare_wet.wav", hitSound (44100, 1.2, 0.25, 0, true), 44100);
+    put (root, "A/Snares/a_snare_dry.wav", hitSound (48000, 0.2, 0.02, 0, true), 48000);
+    put (root, "A/Snares/a_snare_mid.wav", hitSound (48000, 0.5, 0.07, 0, true), 48000);
+    put (root, "A/Hats/a_hat_1.wav", hitSound (48000, 0.1, 0.01, 0, true), 48000);
+    const juce::Array<int> loopHits { 0, 3, 4, 8, 10, 12, 15, 16, 20, 26, 28 };
+    const auto loop = put (root, "B/drum_loops/b_drum_loop_full_150.wav", loopSound (44100, 150, 32, loopHits), 44100);
+    root.getChildFile ("B/drum_loops/b_drum_loop_full_150.wav.asd").replaceWithText ("x");
+
+    // ---- scan ----
+    Library lib (work.getChildFile ("test.settings"));
+    lib.setFolder (root);
+    for (int i = 0; i < 200 && (lib.isScanning() || lib.items().empty()); ++i) pump (20);
+    pump (100);
+    check (lib.items().size() == 7, "scan finds the 7 sounds and skips .asd files (" + juce::String ((int) lib.items().size()) + ")");
+    auto info = [&] (const juce::File& f) { auto* s = lib.find (f.getFullPathName()); jassert (s != nullptr); return *s; };
+    check (! info (snare).isDry() && info (root.getChildFile ("A/Snares/a_snare_dry.wav")).isDry(), "dry and wet snares are told apart");
+    lib.toggleFavourite (kick.getFullPathName());
+    check (info (kick).favourite && Library (work.getChildFile ("test.settings")).isFavourite (kick.getFullPathName()) == false, "favourite is set");
+
+    {
+        // ---- timing of one-shots, DAW starts in the middle, odd block sizes ----
+        SpliceDrumPadProcessor p (&lib);
+        p.setLaneSample (0, info (kick));
+        p.edit ([] (Project& q) { for (int s : { 0, 6, 10, 19, 24 }) q.pattern().steps[0][(size_t) s] = { 127, 1 }; q.lanes[0].length = secondsToLength (0.04); });
+        const double bpm = 176.0;
+        auto out = play (p, sr, bpm, 8.0, 32 * 15.0 / bpm * 2);
+        auto on = onsets (out, sr);
+        int worst = 0; int i = 0;
+        for (int cycle = 0; cycle < 2; ++cycle)
+            for (int s : { 0, 6, 10, 19, 24 })
+            {
+                const double want = (cycle * 32 + s) * 15.0 / bpm * sr;
+                if (i < on.size()) worst = juce::jmax (worst, (int) std::abs (on[i] - want));
+                ++i;
+            }
+        check (on.size() == 10 && worst <= 2, "hits land on the grid (" + juce::String (on.size()) + " of 10, off by at most " + juce::String (worst) + " samples)");
+
+        p.edit ([] (Project& q) { q.pattern().steps[0].fill ({}); q.pattern().steps[0][4] = { 127, 4 }; q.pattern().steps[0][9] = { 127, 1 }; q.swing = 1.0f; q.lanes[0].length = secondsToLength (0.02); });
+        out = play (p, sr, 60.0, 0.0, 4.0);
+        on = onsets (out, sr);
+        check (on.size() == 5 && std::abs (on[1] - on[0] - 3000) <= 2 && std::abs (on[4] - (9 + 1.0 / 3.0) * 12000) <= 2, "rolls and swing");
+        check (out.getMagnitude (0, (int) (9.34 * 12000) + (int) (0.021 * sr), 5000) == 0.0f, "a shortened sound really ends");
+
+        p.edit ([] (Project& q) { q.followHost = false; });
+        check (play (p, sr, 120, 0, 1.0).getMagnitude (0, (int) sr) == 0.0f, "\"Play with DAW\" off: silent");
+    }
+
+    // ---- loops follow the tempo ----
+    for (double bpm : { 176.0, 120.0, 150.0 })
+    {
+        SpliceDrumPadProcessor p (&lib);
+        p.setTempo (bpm);
+        p.setLaneSample (6, info (loop));
+        const auto out = play (p, sr, bpm, 0.0, 32 * 15.0 / bpm);
+        const auto on = onsets (out, sr, 0.1f);
+        double worst = 0; int found = 0;
+        for (int s : loopHits)
+        {
+            const double want = s * 15.0 / bpm;
+            double best = 1;
+            for (int o : on) best = juce::jmin (best, std::abs (o / sr - want));
+            if (best < 0.006) { ++found; worst = juce::jmax (worst, best); }
+        }
+        check (found == loopHits.size() && on.size() == loopHits.size(), "150 bpm loop at " + juce::String (bpm) + ": " + juce::String (found) + " of " + juce::String (loopHits.size())
+               + " hits in place, " + juce::String (on.size() - found) + " extra, off by at most " + juce::String (worst * 1000, 1) + " ms");
+    }
+
+    {
+        // ---- a tone in a loop keeps its pitch and has no holes ----
+        juce::AudioBuffer<float> tone (1, (int) (44100 * 1.6));
+        for (int i = 0; i < tone.getNumSamples(); ++i) tone.setSample (0, i, 0.5f * (float) std::sin (6.283185 * 440 * i / 44100.0));
+        Sample s; s.rate = 44100; s.audio.setSize (2, tone.getNumSamples());
+        for (int c = 0; c < 2; ++c) s.audio.copyFrom (c, 0, tone, 0, 0, tone.getNumSamples());
+        const auto l = stretchLoop (s, 16, 110, 48000, 0, false);
+        int crossings = 0; const int a = 4800, b = l->audio.getNumSamples() - 4800;
+        for (int i = a; i < b; ++i) crossings += l->audio.getSample (0, i - 1) < 0 && l->audio.getSample (0, i) >= 0;
+        const double f = crossings * 48000.0 / (b - a);
+        float low = 1; for (int i = a; i + 480 < b; i += 480) low = juce::jmin (low, l->audio.getMagnitude (0, i, 480));
+        check (std::abs (f - 440) < 4 && low > 0.4f, "stretching keeps the pitch: " + juce::String (f, 1) + " Hz, quietest " + juce::String (low, 2));
+    }
+
+    {
+        // ---- exported MIDI played back = the pattern itself; WAV = the pattern itself ----
+        SpliceDrumPadProcessor p (&lib);
+        const double bpm = 176.0;
+        p.setTempo (bpm);
+        p.prepareToPlay (sr, 1024);
+        p.setLaneSample (0, info (kick));
+        p.setLaneSample (1, info (snare));
+        p.setLaneSample (6, info (loop));
+        p.edit ([] (Project& q)
+        {
+            for (int s : { 0, 10, 14, 18, 24 }) q.pattern().steps[0][(size_t) s] = { 120, 1 };
+            for (int s : { 4, 12, 20, 28 }) q.pattern().steps[1][(size_t) s] = { 100, 1 };
+            for (int s : { 6, 7, 8, 9, 22 }) q.pattern().steps[6][(size_t) s] = {};
+            q.swing = 0.3f;
+        });
+        const double secs = 32 * 15.0 / bpm;
+        const auto direct = play (p, sr, bpm, 0, secs);
+        const auto mid = work.getChildFile ("t.mid");
+        check (writeMidi (mid, p.project()), "MIDI file written");
+        juce::MidiFile mf; juce::FileInputStream is (mid); mf.readFrom (is);
+        const auto* track = mf.getTrack (0);
+        check (std::abs (track->getEndTime() - 32 * 240) < 1.5, "MIDI item is exactly 2 bars");
+        p.edit ([] (Project& q) { q.followHost = false; });
+        const auto viaMidi = play (p, sr, bpm, 0, secs, track);
+        // rounding to MIDI ticks moves a hit by a few samples, so compare the energy per 10 ms
+        float worst = 0;
+        for (int i = 0; i + 480 < direct.getNumSamples(); i += 480) worst = juce::jmax (worst, std::abs (direct.getRMSLevel (0, i, 480) - viaMidi.getRMSLevel (0, i, 480)));
+        check (worst < 0.05f && viaMidi.getMagnitude (0, viaMidi.getNumSamples()) > 0.3f, "exported MIDI sounds like the pattern (level differs by at most " + juce::String (worst, 3) + ")");
+        juce::AudioBuffer<float> wav;
+        renderPattern (*p.getSnapshot(), bpm, sr, -1, wav);
+        auto body = wav; body.setSize (2, wav.getNumSamples() - 240, true);     // without the fade at the very end
+        check (difference (direct, body) < 0.001f, "exported WAV is the pattern (biggest difference " + juce::String (difference (direct, body), 5) + ")");
+        check (std::abs (wav.getNumSamples() - secs * sr) <= 1 , "WAV is exactly 2 bars");
+        juce::AudioBuffer<float> sum (2, wav.getNumSamples()), one; sum.clear();
+        for (int l = 0; l < 8; ++l) if (renderPattern (*p.getSnapshot(), bpm, sr, l, one)) for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, one, c, 0, one.getNumSamples());
+        check (difference (sum, wav) < 0.001f, "the separate files add up to the whole");
+
+        // ---- random, lock, undo ----
+        const auto before = p.project().lanes;
+        p.edit ([] (Project& q) { q.lanes[0].lock = true; });
+        const int changed = p.randomise (-1, false, false);
+        check (changed >= 1 && p.project().lanes[0].path == before[0].path && p.project().lanes[1].path != before[1].path && p.project().pattern().steps[1][4].vel == 100, "random changes sounds, keeps locked lanes and the pattern");
+        p.undo();
+        check (p.project().lanes[1].path == before[1].path, "undo");
+        p.redo();
+        check (p.project().lanes[1].path != before[1].path, "redo");
+        p.undo();
+        p.randomise (1, false, true);
+        check (p.project().lanes[1].path.contains ("snare_dry"), "random with \"Dry only\" picks the dry snare");
+
+        // ---- project file ----
+        juce::MemoryBlock m;
+        p.getStateInformation (m);
+        SpliceDrumPadProcessor q (&lib);
+        q.setStateInformation (m.getData(), (int) m.getSize());
+        check (q.project().toTree().isEquivalentTo (p.project().toTree()), "saving and loading keeps everything");
+        p.edit ([] (Project& x) { x.followHost = true; }); q.edit ([] (Project& x) { x.followHost = true; });
+        check (difference (play (p, sr, bpm, 0, secs), play (q, sr, bpm, 0, secs)) < 1.0e-5f, "a loaded project sounds the same");
+
+        // ---- tempo change while playing; stop ends everything ----
+        play (q, sr, 140, 0, 0.5);
+        pump (400);
+        check (std::abs (q.getSnapshot()->loops[6]->bpm - 140) < 0.01, "loops follow a new tempo");
+        q.prepareToPlay (sr, 512);
+        q.setFreeRun (true);
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer none;
+        float loud = 0; for (int i = 0; i < 40; ++i) { q.processBlock (b, none); loud = juce::jmax (loud, b.getMagnitude (0, 512)); }
+        q.stopAll();
+        for (int i = 0; i < 4; ++i) q.processBlock (b, none);
+        check (loud > 0.05f && b.getMagnitude (0, 512) == 0.0f, "own Play button plays, Stop is silent at once");
+        q.setLaneSample (2, SampleInfo { root.getChildFile ("gone.wav"), "", "", Kind::hat, false });
+        check (q.isMissing (2), "a missing file is reported");
+        juce::Random r (1);
+        for (int i = 0; i < 300; ++i)                           // random edits while playing: must not crash or blow up
+        {
+            q.edit ([&] (Project& x)
+            {
+                auto& l = x.lanes[(size_t) r.nextInt (8)];
+                switch (r.nextInt (7))
+                {
+                    case 0: l.pitch = r.nextFloat() * 48 - 24; break;
+                    case 1: l.length = r.nextFloat(); break;
+                    case 2: l.start = r.nextFloat() * 0.95f; break;
+                    case 3: l.reverse = ! l.reverse; break;
+                    case 4: x.pattern().bars = 1 << r.nextInt (3); break;
+                    case 5: l.loop = ! l.loop; break;
+                    default: x.pattern().steps[(size_t) r.nextInt (8)][(size_t) r.nextInt (64)] = { (juce::uint8) r.nextInt (128), (juce::uint8) (1 + r.nextInt (8)) };
+                }
+            });
+            q.setFreeRun (r.nextInt (10) != 0);
+            for (int k = 0; k < 3; ++k) { q.processBlock (b, none); loud = b.getMagnitude (0, 512); if (! (loud < 20.0f)) { check (false, "output exploded"); return 1; } }
+        }
+        check (true, "300 random edits while playing");
+    }
+
+    // ---- editor ----
+    if (argc > 2)
+    {
+        std::unique_ptr<Library> realLib;
+        Library* use = &lib;
+        if (argc > 3)
+        {
+            realLib = std::make_unique<Library> (work.getChildFile ("real.settings"));
+            realLib->setFolder (juce::File (argv[3]));
+            for (int i = 0; i < 500 && (realLib->isScanning() || realLib->items().empty()); ++i) pump (20);
+            pump (100);
+            use = realLib.get();
+        }
+        SpliceDrumPadProcessor p (use);
+        p.setTempo (176);
+        p.randomise (-1, false, false);
+        p.edit ([] (Project& q)
+        {
+            auto& s = q.pattern().steps;
+            for (int i : { 0, 10, 14, 18, 24 }) s[0][(size_t) i] = { 120, 1 };
+            for (int i : { 4, 12, 20, 28 }) s[1][(size_t) i] = { 110, 1 };
+            for (int i = 0; i < 32; i += 2) s[2][(size_t) i] = { (juce::uint8) (i % 4 == 0 ? 100 : 60), 1 };
+            s[2][31] = { 80, 3 };
+            for (int i : { 6, 22 }) s[3][(size_t) i] = { 90, 1 };
+            for (int i = 0; i < 32; ++i) if (i % 16 < 12) s[6][(size_t) i] = { 100, 1 };
+            q.lanes[0].lock = true;
+            q.lanes[1].length = secondsToLength (0.09);
+        });
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* e = dynamic_cast<SpliceDrumPadEditor*> (ed.get());
+        ed->setVisible (true);
+        e->selectLane (1);
+        pump (300);
+        auto shoot = [&] (const juce::String& name)
+        {
+            const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            const juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile (name);
+            f.deleteFile();
+            juce::FileOutputStream os (f);
+            juce::PNGImageFormat().writeImageToStream (img, os);
+        };
+        shoot (argv[2]);
+        // click a step and a sound the way a mouse does
+        auto click = [] (juce::Component& c, juce::Point<float> at, juce::ModifierKeys mods = juce::ModifierKeys::leftButtonModifier)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), at, mods, 1.0f, 0, 0, 0, 0, &c, &c, now, at, now, 1, false);
+            c.mouseDown (ev); c.mouseUp (ev);
+        };
+        click (e->grid, e->grid.cell (4, 7).getCentre());
+        check (p.project().pattern().steps[4][7].vel == 100 && e->selected == 4, "click switches a step on");
+        click (e->grid, e->grid.cell (4, 7).getCentre());
+        check (p.project().pattern().steps[4][7].vel == 0, "second click switches it off");
+        click (e->grid, e->grid.icon (1, SpliceDrumPadEditor::Grid::mute).getCentre().toFloat());
+        check (p.project().lanes[1].mute, "M mutes");
+        p.undo();
+        e->selectLane (1);
+        e->browser.search.clear(); e->browser.showKind ((int) Kind::snare);
+        const auto was = p.project().lanes[1].path;
+        e->browser.step (e->browser.list.getSelectedRow() > 0 ? -1 : 1);
+        check (p.project().lanes[1].path != was, "stepping through the list changes the sound");
+        ed->setSize (1040, 600); e->selectLane (6);
+        p.edit ([] (Project& q) { q.pattern().bars = 4; while (q.lanes.size() < 12) q.lanes.push_back ({}); });
+        pump (100);
+        shoot (juce::String (argv[2]).replace (".png", "-small.png"));
+        ed.reset();
+        if (realLib != nullptr)
+        {
+            p.edit ([] (Project& q) { q.pattern().bars = 2; });
+            for (auto& s : realLib->items()) std::cout << "         " << s.file.getFileName() << "  " << kindName (s.kind) << (s.loop ? " loop " + juce::String (guessLoopSteps (s.file.getFileName(), s.seconds)) : juce::String()) << "  tail " << s.tail << std::endl;
+            for (auto& s : realLib->items()) if (s.loop)
+            {
+                Project one; one.lanes.push_back ({}); one.pattern().steps[0].fill ({ 127, 1 });
+                SpliceDrumPadProcessor r (realLib.get());
+                r.setTempo (176);
+                r.setLaneSample (0, s);
+                juce::AudioBuffer<float> b;
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                renderPattern (*r.getSnapshot(), 176, 44100, 0, b);
+                juce::ignoreUnused (t0);
+                writeWav (work.getChildFile ("176 " + s.file.getFileName()), b, 44100);
+            }
+        }
+    }
+    std::cout << (failures == 0 ? "All passed" : juce::String (failures) + " FAILED") << std::endl;
+    return failures == 0 ? 0 : 1;
+}

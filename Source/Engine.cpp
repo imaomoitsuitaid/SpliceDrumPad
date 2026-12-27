@@ -1,0 +1,500 @@
+#include "Engine.h"
+#include <cmath>
+
+SamplePtr loadSample (juce::AudioFormatManager& fm, const juce::File& f)
+{
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (r == nullptr || r->sampleRate <= 0.0 || r->lengthInSamples < 2) return {};
+    auto s = std::make_shared<Sample>();
+    s->rate = r->sampleRate;
+    const int n = (int) juce::jmin (r->lengthInSamples, (juce::int64) (r->sampleRate * 120.0));
+    s->audio.setSize (2, n);
+    r->read (&s->audio, 0, n, 0, true, true);                   // mono files are copied to both sides
+    return s;
+}
+
+static float hermite (const float* d, int n, double pos)
+{
+    const int i = (int) pos;
+    const float f = (float) (pos - i);
+    auto at = [&] (int k) { return k >= 0 && k < n ? d[k] : 0.0f; };
+    const float a = at (i - 1), b = at (i), c = at (i + 1), e = at (i + 2);
+    const float c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.0f * c - 0.5f * e, c3 = 0.5f * (e - a) + 1.5f * (b - c);
+    return ((c3 * f + c2) * f + c1) * f + b;
+}
+
+// ---- time stretching --------------------------------------------------------
+// Places where a hit starts, found as jumps in level.
+static std::vector<int> findOnsets (const juce::AudioBuffer<float>& b, double rate)
+{
+    const int hop = juce::jmax (1, (int) (rate * 0.004)), n = b.getNumSamples() / hop;
+    std::vector<float> e ((size_t) juce::jmax (1, n));
+    float prevSample = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        double sum = 1.0e-9;
+        for (int k = i * hop; k < (i + 1) * hop; ++k)
+        {
+            const float m = 0.5f * (b.getSample (0, k) + b.getSample (1, k)), d = m - 0.9f * prevSample;   // highs count more
+            prevSample = m;
+            sum += d * d;
+        }
+        e[(size_t) i] = (float) (10.0 * std::log10 (sum / hop));
+    }
+    float loudest = -90.0f;
+    for (auto v : e) loudest = juce::jmax (loudest, v);
+    std::vector<int> out { 0 };
+    for (int i = 3; i < n; ++i)
+    {
+        const float before = (e[(size_t) i - 1] + e[(size_t) i - 2] + e[(size_t) i - 3]) / 3.0f;
+        if (e[(size_t) i] - before > 7.0f && e[(size_t) i] > loudest - 36.0f)
+        {
+            const int at = juce::jmax (0, i * hop - hop / 2);
+            if (at - out.back() > (int) (rate * 0.04)) out.push_back (at);
+        }
+    }
+    return out;
+}
+
+LoopPtr stretchLoop (const Sample& s, int steps, double bpm, double outRate, float semitones, bool reverse)
+{
+    steps = juce::jmax (1, steps);
+    // 1. pitch and sample rate
+    const double musical = (double) s.audio.getNumSamples();
+    const double speed = s.rate / outRate * std::pow (2.0, semitones / 12.0);
+    const int n = juce::jmax (2, (int) (musical / speed));
+    juce::AudioBuffer<float> src (2, n);
+    for (int c = 0; c < 2; ++c)
+    {
+        auto* d = s.audio.getReadPointer (c);
+        auto* o = src.getWritePointer (c);
+        for (int i = 0; i < n; ++i) o[i] = hermite (d, s.audio.getNumSamples(), i * speed);
+    }
+    if (reverse) src.reverse (0, n);
+
+    // 2. time
+    auto out = std::make_shared<StretchedLoop>();
+    out->steps = steps;
+    out->bpm = bpm;
+    const int outLen = juce::jmax (2, juce::roundToInt (steps * 15.0 / bpm * outRate));
+    out->audio.setSize (2, outLen);
+    const double ratio = (double) outLen / n;
+    if (std::abs (ratio - 1.0) < 0.0005)
+    {
+        out->audio.clear();
+        for (int c = 0; c < 2; ++c) out->audio.copyFrom (c, 0, src, c, 0, juce::jmin (n, outLen));
+        return out;
+    }
+    out->audio.clear();
+    auto on = findOnsets (src, outRate);
+    on.push_back (n);
+    const int hop = (int) (outRate * 0.012), search = (int) (outRate * 0.010), attack = (int) (outRate * 0.030), fade = juce::jmax (8, (int) (outRate * 0.0015));
+    const float* in[2] = { src.getReadPointer (0), src.getReadPointer (1) };
+    float* o[2] = { out->audio.getWritePointer (0), out->audio.getWritePointer (1) };
+    for (size_t k = 0; k + 1 < on.size(); ++k)
+    {
+        const int a = on[k], b = on[k + 1], inLen = b - a;
+        const int A = (int) std::llround (a * ratio), B = juce::jmin (outLen, (int) std::llround (b * ratio)), len = B - A;
+        if (len <= 0) continue;
+        std::vector<float> seg[2] = { std::vector<float> ((size_t) len + (size_t) hop, 0.0f), std::vector<float> ((size_t) len + (size_t) hop, 0.0f) };
+        int done = juce::jmin (len, inLen, attack);
+        for (int c = 0; c < 2; ++c) std::copy (in[c] + a, in[c] + a + done, seg[c].begin());
+        int natural = a + done;                                 // where the source would simply go on
+        while (done < len)
+        {
+            const double want = len > attack ? attack + (double) (done - attack) * juce::jmax (0, inLen - attack) / (len - attack) : done;
+            const int hi = b - 2 * hop;                         // never reach into the next hit
+            const int centre = juce::jlimit (a, juce::jmax (a, hi), a + (int) want);
+            int best = centre; float bestScore = -1.0e9f;
+            auto score = [&] (int at)
+            {
+                float xy = 0.0f, yy = 1.0e-6f;
+                for (int i = 0; i < hop; i += 4)
+                {
+                    if (natural + i >= b || at + i >= b) break;
+                    const float x = in[0][natural + i] + in[1][natural + i], y = in[0][at + i] + in[1][at + i];
+                    xy += x * y; yy += y * y;
+                }
+                return xy / std::sqrt (yy);
+            };
+            const int lo = juce::jmax (a, centre - search), top = juce::jmin (juce::jmax (a, hi), centre + search);
+            for (int at = lo; at <= top; at += 4) if (const float v = score (at); v > bestScore) { bestScore = v; best = at; }
+            for (int at = juce::jmax (lo, best - 3), e = juce::jmin (top, best + 3); at <= e; ++at) if (const float v = score (at); v > bestScore) { bestScore = v; best = at; }
+            // crossfade from the natural continuation into the new place
+            const int xf = juce::jmin (hop, len - done);
+            for (int i = 0; i < xf; ++i)
+            {
+                const float w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) i / (float) hop);
+                for (int c = 0; c < 2; ++c)
+                    seg[c][(size_t) (done + i)] = (natural + i < b ? in[c][natural + i] : 0.0f) * (1.0f - w) + (best + i < b ? in[c][best + i] : 0.0f) * w;
+            }
+            done += xf;
+            natural = best + xf;
+        }
+        for (int i = 0; i < len; ++i)
+        {
+            const float up = k == 0 ? 1.0f : juce::jmin (1.0f, (float) (i + 1) / (float) fade), down = juce::jmin (1.0f, (float) (len - i) / (float) fade);
+            for (int c = 0; c < 2; ++c) o[c][A + i] = seg[c][(size_t) i] * up * down;
+        }
+    }
+    return out;
+}
+
+// ---- sequence ---------------------------------------------------------------
+bool Snapshot::audible (int lane) const
+{
+    bool solo = false;
+    for (auto& l : project.lanes) solo = solo || l.solo;
+    auto& l = project.lanes[(size_t) lane];
+    return ! l.mute && (! solo || l.solo);
+}
+
+void collectHits (const Project& p, int step, std::vector<Hit>& out)
+{
+    const auto& pat = p.pattern();
+    for (int lane = 0; lane < (int) p.lanes.size(); ++lane)
+    {
+        const auto& st = pat.steps[(size_t) lane][(size_t) step];
+        if (st.vel == 0) continue;
+        const bool loop = p.lanes[(size_t) lane].loop;
+        // swing moves every second 16th by up to a third of a step (= triplets); loops keep their own feel
+        const double swing = ! loop && step % 2 == 1 ? p.swing / 3.0 : 0.0;
+        const int n = juce::jmax (1, (int) st.roll);
+        for (int r = 0; r < n; ++r)
+            out.push_back ({ (step + swing + (double) r / n * (1.0 - swing)) * 0.25, 0.25 / n * (1.0 - swing), lane, st.vel, loop ? step : -1 });
+    }
+}
+
+void Engine::prepare (double sampleRate)
+{
+    sr = sampleRate;
+    hits.reserve (maxLanes * 8 * 4);
+    reset();
+}
+
+void Engine::reset()
+{
+    for (auto& v : voices) v = {};
+    expectedPpq = -1.0;
+    wasPlaying = false;
+}
+
+Engine::Voice& Engine::freeVoice()
+{
+    Voice* oldest = &voices[0];
+    for (auto& v : voices)
+    {
+        if (! v.active) return v;
+        if (v.age < oldest->age) oldest = &v;
+    }
+    return *oldest;
+}
+
+void Engine::releaseLane (int lane, int offset)
+{
+    juce::ignoreUnused (offset);                                // render() has already run up to this point
+    for (auto& v : voices)
+        if (v.active && v.lane == lane) { v.releasing = true; v.target = 0.0f; v.slope = (float) (1.0 / (0.003 * sr)); }
+}
+
+static void setPan (float dB, float pan, float vel, float& l, float& r)
+{
+    const float g = juce::Decibels::decibelsToGain (dB, -60.0f) * vel;
+    l = g * juce::jmin (1.0f, 1.0f - pan);
+    r = g * juce::jmin (1.0f, 1.0f + pan);
+}
+
+void Engine::playShot (const Snapshot& s, int lane, float vel, int offset)
+{
+    const auto& l = s.project.lanes[(size_t) lane];
+    const auto& smp = s.samples[(size_t) lane];
+    if (smp == nullptr) return;
+    releaseLane (lane, offset);
+    if (l.kind == Kind::hat)                                    // a closed hat stops the open ones
+        for (int i = 0; i < (int) s.project.lanes.size(); ++i)
+            if (s.project.lanes[(size_t) i].kind == Kind::openHat && ! s.project.lanes[(size_t) i].loop) releaseLane (i, offset);
+    auto& v = freeVoice();
+    v = {};
+    v.active = true; v.lane = lane; v.sample = smp; v.age = ++counter;
+    const double n = smp->audio.getNumSamples();
+    v.rate = smp->rate / sr * std::pow (2.0, l.pitch / 12.0);
+    v.reverse = l.reverse;
+    v.pos = l.start * n;
+    v.end = n;
+    const double full = (v.end - v.pos) / v.rate;
+    v.length = juce::jmin (full, lengthToSeconds (l.length) * sr);
+    if (l.reverse) v.end = juce::jmin (n, v.pos + v.length * v.rate);
+    setPan (l.volume, l.pan, vel, v.left, v.right);
+    v.gain = l.start > 0.0f || l.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
+    v.slope = (float) (1.0 / (0.001 * sr));
+    hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
+}
+
+void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger)
+{
+    const auto& l = s.project.lanes[(size_t) lane];
+    const auto& lp = s.loops[(size_t) lane];
+    if (lp == nullptr) return;
+    const double perStep = (double) lp->audio.getNumSamples() / lp->steps;
+    const int first = juce::roundToInt (l.start * lp->steps);
+    const double at = ((slice + first) % lp->steps) * perStep;
+    float left, right;
+    setPan (l.volume, l.pan, vel, left, right);
+    const double gate = juce::jmin (steps, l.length >= 0.999f ? 1.0e9 : lengthToSeconds (l.length) * sr / samplesPerStep) * samplesPerStep;
+    hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
+    if (! retrigger && l.length >= 0.999f)
+        for (auto& v : voices)
+            if (v.active && v.isLoop && v.lane == lane && ! v.releasing && v.loop == lp)
+            {
+                double gap = std::abs (v.pos - at);
+                gap = juce::jmin (gap, lp->audio.getNumSamples() - gap);
+                if (gap < 0.008 * sr)                            // the slice that follows: play on without a seam
+                {
+                    v.gate = gate; v.target = 1.0f; v.left = left; v.right = right;
+                    v.rate = perStep / samplesPerStep;
+                    return;
+                }
+            }
+    releaseLane (lane, offset);
+    auto& v = freeVoice();
+    v = {};
+    v.active = v.isLoop = true; v.lane = lane; v.loop = lp; v.age = ++counter;
+    v.pos = at;
+    v.rate = perStep / samplesPerStep;                          // 1 unless the tempo has just changed
+    v.left = left; v.right = right;
+    v.gate = gate;
+    v.gain = 0.0f;
+    v.slope = (float) (1.0 / (0.0015 * sr));
+}
+
+void Engine::preview (SamplePtr smp)
+{
+    releaseLane (maxLanes, 0);
+    if (smp == nullptr) return;
+    auto& v = freeVoice();
+    v = {};
+    v.active = true; v.lane = maxLanes; v.sample = smp; v.age = ++counter;
+    v.rate = smp->rate / sr;
+    v.end = smp->audio.getNumSamples();
+    v.length = v.end / v.rate;
+    v.gain = 1.0f;
+    v.slope = (float) (1.0 / (0.003 * sr));
+}
+
+void Engine::previewLane (const Snapshot& s, int lane)
+{
+    if (lane < 0 || lane >= (int) s.project.lanes.size()) return;
+    if (s.project.lanes[(size_t) lane].loop)
+    {
+        if (auto& lp = s.loops[(size_t) lane]) playSlice (s, lane, 0, 1.0f, juce::jmin (16, lp->steps), 15.0 / bpmNow * sr, 0, true);
+    }
+    else playShot (s, lane, 1.0f, 0);
+}
+
+void Engine::fadeAll()
+{
+    for (auto& v : voices)
+        if (v.active) { v.releasing = true; v.target = 0.0f; v.slope = (float) (1.0 / (0.005 * sr)); }
+}
+
+void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
+{
+    float* L = out.getWritePointer (0);
+    float* R = out.getNumChannels() > 1 ? out.getWritePointer (1) : nullptr;
+    for (auto& v : voices)
+    {
+        if (! v.active) continue;
+        const auto& audio = v.isLoop ? v.loop->audio : v.sample->audio;
+        const float* l = audio.getReadPointer (0);
+        const float* r = audio.getReadPointer (1);
+        const int n = audio.getNumSamples();
+        for (int i = from; i < to; ++i)
+        {
+            if (v.isLoop)
+            {
+                if (v.gate <= 0.0) v.target = 0.0f;
+                v.gate -= 1.0;
+            }
+            if (v.gain < v.target) v.gain = juce::jmin (v.target, v.gain + v.slope);
+            else if (v.gain > v.target) v.gain = juce::jmax (v.target, v.gain - v.slope);
+            float g = v.gain;
+            if (g <= 0.0f && v.target <= 0.0f) { v.active = false; break; }
+            double at = v.pos;
+            if (! v.isLoop)
+            {
+                if (v.played >= v.length) { v.active = false; break; }
+                // the last 60 % of a shortened sound fades out; the end of a whole file only gets a tiny fade
+                const double fade = v.length * v.rate < (v.end - v.pos) - 1.0 || v.reverse ? v.length * 0.6 : juce::jmin (v.length, 0.002 * sr);
+                const double left = v.length - v.played;
+                if (left < fade) { const auto x = (float) (left / fade); g *= x * x * (3.0f - 2.0f * x); }
+                at = v.reverse ? v.end - 1.0 - v.played * v.rate : v.pos + v.played * v.rate;
+                v.played += 1.0;
+            }
+            L[i] += hermite (l, n, juce::jmax (0.0, at)) * g * v.left;
+            if (R != nullptr) R[i] += hermite (r, n, juce::jmax (0.0, at)) * g * v.right;
+            if (v.isLoop)
+            {
+                v.pos += v.rate;
+                if (v.pos >= n) v.pos -= n;
+            }
+        }
+        if (! v.active) { v.sample.reset(); v.loop.reset(); }   // never the last owner, see SpliceDrumPadProcessor::keepAlive
+    }
+}
+
+void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snapshot& s, const Transport& t, const juce::MidiBuffer* midi)
+{
+    const auto& p = s.project;
+    bpmNow = t.bpm;
+    const double perStep = 15.0 / t.bpm * sr, ppqPerSample = t.bpm / 60.0 / sr;
+    int at = 0;
+    auto renderTo = [&] (int to) { to = juce::jlimit (at, numSamples, to); if (to > at) render (out, at, to); at = to; };
+
+    struct Event { int offset; Hit hit; };
+    std::array<Event, 512> events; size_t num = 0;
+    if (wasPlaying && ! t.playing) fadeAll();
+    if (t.playing)
+    {
+        // Host positions carry rounding errors; go on from our own count unless the host really jumped.
+        double from = t.ppq;
+        if (wasPlaying && std::abs (from - expectedPpq) < 0.002) from = expectedPpq;
+        else if (wasPlaying) fadeAll();
+        const double to = from + numSamples * ppqPerSample;
+        const int steps = p.pattern().numSteps();
+        const double patLen = steps * 0.25;
+        for (auto k = (juce::int64) std::floor (from * 4.0) - 1; k <= (juce::int64) std::floor (to * 4.0); ++k)
+        {
+            const auto cycle = (juce::int64) std::floor ((double) k / steps);
+            hits.clear();
+            collectHits (p, (int) (k - cycle * steps), hits);
+            for (auto& h : hits)
+            {
+                const double when = cycle * patLen + h.ppq;
+                if (when < from - 1.0e-9 || when >= to - 1.0e-9 || ! s.audible (h.lane) || num >= events.size()) continue;
+                events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
+            }
+        }
+        expectedPpq = to;
+        std::stable_sort (events.begin(), events.begin() + (std::ptrdiff_t) num, [] (const Event& a, const Event& b) { return a.offset < b.offset; });
+    }
+    wasPlaying = t.playing;
+
+    size_t next = 0;
+    auto sequence = [&] (int until)                             // everything the pattern plays up to and including this sample
+    {
+        for (; next < num && events[next].offset <= until; ++next)
+        {
+            const auto& h = events[next].hit;
+            renderTo (events[next].offset);
+            if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at);
+            else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.length < 0.249);
+        }
+    };
+    if (midi != nullptr)
+        for (const auto meta : *midi)
+        {
+            const auto m = meta.getMessage();
+            const int pos = juce::jlimit (0, juce::jmax (0, numSamples - 1), meta.samplePosition);
+            sequence (pos);
+            renderTo (pos);
+            if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
+            if (! m.isNoteOnOrOff()) continue;
+            int sliceLane = -1;
+            for (int i = 0; i < (int) p.lanes.size(); ++i)
+                if (p.lanes[(size_t) i].loop && p.loopChannel (i) == m.getChannel()) sliceLane = i;
+            const int note = m.getNoteNumber() - firstNote;
+            if (sliceLane >= 0)
+            {
+                if (m.isNoteOn() && note >= 0 && s.audible (sliceLane))
+                {
+                    // one slice; repeated notes on the same slice cut it, the following slice continues it
+                    playSlice (s, sliceLane, note, m.getFloatVelocity(), 1.0, perStep, at, false);
+                }
+                continue;
+            }
+            if (note < 0 || note >= (int) p.lanes.size()) continue;
+            const bool loop = p.lanes[(size_t) note].loop;
+            if (m.isNoteOn() && s.audible (note))
+            {
+                if (loop) playSlice (s, note, 0, m.getFloatVelocity(), 1.0e6, perStep, at, true);
+                else playShot (s, note, m.getFloatVelocity(), at);
+            }
+            else if (m.isNoteOff() && loop) releaseLane (note, at);
+        }
+    sequence (numSamples);
+    renderTo (numSamples);
+}
+
+// ---- export -----------------------------------------------------------------
+bool renderPattern (const Snapshot& s, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out)
+{
+    auto copy = s;
+    if (onlyLane >= 0)
+        for (int i = 0; i < (int) copy.project.lanes.size(); ++i)
+        {
+            auto& l = copy.project.lanes[(size_t) i];
+            if (i == onlyLane) { l.mute = ! s.audible (i); l.solo = false; }
+            else { l.mute = true; l.solo = false; }
+        }
+    const int total = juce::roundToInt (copy.project.pattern().numSteps() * 15.0 / bpm * sampleRate);
+    out.setSize (2, total);
+    out.clear();
+    Engine e;
+    e.prepare (sampleRate);
+    for (int i = 0; i < total;)
+    {
+        const int n = juce::jmin (512, total - i);
+        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, n);
+        e.process (part, n, copy, { true, i * bpm / 60.0 / sampleRate, bpm });
+        i += n;
+    }
+    out.applyGain (juce::Decibels::decibelsToGain (copy.project.master, -60.0f));
+    const int fade = juce::jmin (total, (int) (sampleRate * 0.003));
+    out.applyGainRamp (total - fade, fade, 1.0f, 0.0f);
+    return out.getMagnitude (0, total) > 0.0f;
+}
+
+bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sampleRate)
+{
+    f.deleteFile();
+    f.getParentDirectory().createDirectory();
+    auto stream = f.createOutputStream();
+    if (stream == nullptr) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.get(), sampleRate, 2, 24, {}, 0));
+    if (w == nullptr) return false;
+    stream.release();                                           // the writer owns it now
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+bool writeMidi (const juce::File& f, const Project& p)
+{
+    constexpr int ticks = 960;
+    juce::MidiMessageSequence seq;
+    std::vector<Hit> hits;
+    bool solo = false;
+    for (auto& l : p.lanes) solo = solo || l.solo;
+    const double end = p.pattern().numSteps() * 0.25;
+    for (int s = 0; s < p.pattern().numSteps(); ++s) collectHits (p, s, hits);
+    for (auto& h : hits)
+    {
+        const auto& l = p.lanes[(size_t) h.lane];
+        if (l.mute || (solo && ! l.solo)) continue;
+        const int channel = h.slice < 0 ? 1 : p.loopChannel (h.lane);
+        if (channel == 0) continue;
+        const int note = firstNote + (h.slice < 0 ? h.lane : h.slice);
+        const double on = std::round (h.ppq * ticks), off = std::round (juce::jmin (end, h.ppq + h.length) * ticks) - 1.0;
+        seq.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) h.vel), on);
+        seq.addEvent (juce::MidiMessage::noteOff (channel, note), juce::jmax (on + 1.0, off));
+    }
+    seq.updateMatchedPairs();
+    auto eot = juce::MidiMessage::endOfTrack();
+    seq.addEvent (eot, end * ticks);                            // keeps the item exactly as long as the pattern
+    juce::MidiFile mf;
+    mf.setTicksPerQuarterNote (ticks);
+    mf.addTrack (seq);
+    f.deleteFile();
+    f.getParentDirectory().createDirectory();
+    auto out = f.createOutputStream();
+    return out != nullptr && mf.writeTo (*out, 0);
+}

@@ -1,0 +1,84 @@
+#pragma once
+#include "Model.h"
+
+// ============================================================================
+//  Turns a Project into sound. No GUI, no files: used by the plug-in, the WAV
+//  export and the tests alike.
+// ============================================================================
+struct Sample
+{
+    juce::AudioBuffer<float> audio;                             // always stereo
+    double rate = 44100.0;
+};
+using SamplePtr = std::shared_ptr<const Sample>;
+
+// A loop stretched to one tempo: 'steps' sixteenths long, at the output sample rate.
+struct StretchedLoop
+{
+    juce::AudioBuffer<float> audio;
+    int steps = 16;
+    double bpm = 120.0;
+};
+using LoopPtr = std::shared_ptr<const StretchedLoop>;
+
+SamplePtr loadSample (juce::AudioFormatManager&, const juce::File&);
+// Pitch stays (apart from 'semitones'), hits stay sharp: attacks are copied, only what rings after them is stretched.
+LoopPtr stretchLoop (const Sample&, int steps, double bpm, double outRate, float semitones, bool reverse);
+
+struct Snapshot
+{
+    Project project;
+    std::array<SamplePtr, maxLanes> samples;
+    std::array<LoopPtr, maxLanes> loops;
+    bool audible (int lane) const;
+};
+using SnapshotPtr = std::shared_ptr<const Snapshot>;
+
+// Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
+struct Hit { double ppq, length; int lane, vel, slice; };       // slice -1 = one-shot
+void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
+
+class Engine
+{
+public:
+    void prepare (double sampleRate);
+    void reset();
+
+    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; };
+    // Adds the pattern (if playing), the MIDI input and previews to the buffer.
+    void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
+    void preview (SamplePtr);                                   // audio thread
+    void previewLane (const Snapshot&, int lane);               // audio thread
+    void fadeAll();
+    std::array<std::atomic<int>, maxLanes> hitCounter {};       // for the lights in the editor
+
+private:
+    struct Voice
+    {
+        bool active = false, isLoop = false, releasing = false, heldByMidi = false;
+        int lane = -1, delay = 0;
+        SamplePtr sample; LoopPtr loop;
+        double pos = 0.0, end = 0.0, rate = 1.0;                // in source samples; reversed one-shots run from end to pos
+        bool reverse = false;
+        float left = 1.0f, right = 1.0f;
+        double played = 0.0, length = 0.0;                      // output samples
+        float gain = 0.0f, target = 1.0f, slope = 0.01f;
+        double gate = 0.0;                                      // loops: output samples until the slice ends
+        juce::uint32 age = 0;
+    };
+    void playShot (const Snapshot&, int lane, float vel, int offset);
+    void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger);
+    void releaseLane (int lane, int offset);
+    Voice& freeVoice();
+    void render (juce::AudioBuffer<float>&, int from, int to);
+
+    std::array<Voice, 48> voices;
+    double sr = 44100.0, expectedPpq = -1.0, bpmNow = 120.0;
+    bool wasPlaying = false;
+    juce::uint32 counter = 0;
+    std::vector<Hit> hits;
+};
+
+bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out);
+bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
+bool writeMidi (const juce::File&, const Project&);

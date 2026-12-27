@@ -1,0 +1,97 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Engine.h"
+#include "Library.h"
+
+class SpliceDrumPadProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
+{
+public:
+    // library: only given by the tests
+    explicit SpliceDrumPadProcessor (Library* library = nullptr);
+    ~SpliceDrumPadProcessor() override;
+
+    // ---- editing (message thread) ----
+    const Project& project() const { return proj; }
+    // Every change goes through here. Edits with the same non-empty group in a row (one drag) are one undo step.
+    void edit (const std::function<void (Project&)>&, const juce::String& group = {});
+    void endGroup() { lastGroup.clear(); }
+    void undo();
+    void redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+
+    void setLaneSample (int lane, const SampleInfo&);
+    // Another sound of the same kind for one lane, or for all lanes that are not locked (-1). Returns how many changed.
+    int randomise (int lane, bool favouritesOnly, bool dryOnly);
+
+    void previewFile (const juce::File&);
+    void previewLane (int lane);
+    void stopAll();
+    void setFreeRun (bool b) { freeRun = b; }                   // the plug-in's own Play button
+    bool isFreeRunning() const { return freeRun; }
+    int playingStep() const { return shownStep; }               // -1 = not playing
+    double currentBpm() const { return lastBpm; }
+    void setTempo (double b) { if (b >= 30.0 && b <= 400.0) lastBpm = b; }   // stand-alone app: there is no DAW to follow
+    bool hostIsPlaying() const { return hostPlaying; }
+    bool isMissing (int lane) const;                            // a file is set but could not be read
+    SnapshotPtr getSnapshot() const { return current; }
+
+    juce::File exportFolder() const;
+    juce::File exportMidi();
+    juce::File exportWav();
+    juce::StringArray exportStems();
+
+    Library& library;
+    Engine engine;
+
+    // ---- AudioProcessor ----
+    void prepareToPlay (double, int) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& l) const override { return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo(); }
+    using AudioProcessor::processBlock;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 2.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+private:
+    void timerCallback() override;
+    void rebuild();                                             // proj -> snapshot for the audio thread
+    void keepAlive (std::shared_ptr<const void> p) { graveyard.push_back (std::move (p)); }
+    juce::String exportName (const juce::String& what) const;
+
+    std::unique_ptr<juce::SharedResourcePointer<Library>> shared;
+    Project proj;
+    juce::CriticalSection modelLock;                            // hosts may save / load state from another thread
+    std::vector<Project> undoStack, redoStack;
+    juce::String lastGroup;
+
+    // what the snapshot is built from
+    struct CachedSample { juce::String path; SamplePtr sample; };
+    std::vector<CachedSample> samples;
+    struct LoopKey { SamplePtr sample; int steps; double bpm, rate; float pitch; bool reverse; LoopPtr loop; };
+    std::array<LoopKey, maxLanes> loopCache {};
+    std::vector<std::shared_ptr<const void>> graveyard;         // so that the audio thread never frees memory
+
+    SnapshotPtr current;
+    juce::SpinLock snapshotLock, commandLock;
+    struct Command { enum { none, file, lane, stop } what = none; SamplePtr sample; int index = 0; };
+    std::vector<Command> commands, running;
+
+    std::atomic<bool> freeRun { false }, hostPlaying { false };
+    std::atomic<int> shownStep { -1 };
+    std::atomic<double> lastBpm { 176.0 };
+    double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;
+    bool wasFree = false;
+    juce::Random random;
+};

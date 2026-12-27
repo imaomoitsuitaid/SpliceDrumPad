@@ -3,7 +3,7 @@ name: build
 # Push to main:
 #   - builds the Windows installer (SpliceDrumPad-Setup.exe)
 #   - if no release exists yet for the number in VERSION, publishes release v<VERSION>
-#     (the plugin's update check looks at the latest release)
+#     (only after the tests have passed on Windows)
 # Other branches / manual runs: build only.
 on:
   push:
@@ -94,7 +94,7 @@ jobs:
         with:
           tag_name: v${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: SF Tune Player ${{ needs.version.outputs.version }}
+          name: Splice Drum Pad ${{ needs.version.outputs.version }}
           generate_release_notes: true
           make_latest: true
           files: out/*

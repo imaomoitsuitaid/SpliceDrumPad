@@ -277,7 +277,7 @@ bool UpdateChecker::isCoreFile (const juce::String& path)
 
 void UpdateChecker::installFile (const juce::File& file)
 {
-    if (isThreadRunning()) return;                              // a check or a download is on its way
+    if (isThreadRunning() && wantDownload) return;              // already exchanging
     auto refuse = [this] (const juce::String& why) { setState (getLatest().version.isNotEmpty() ? getState() : State::failed, why); };
 
     const int abi = HotReloadCore::shellAbi();

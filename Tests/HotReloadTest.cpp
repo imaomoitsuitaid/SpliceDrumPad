@@ -188,24 +188,30 @@ static int runUpdate (int argc, char** argv, bool drop)
     pump (3000);                                                // the check for updates runs when the editor opens
     Player play ({ p.get() });
     pump (500);
+    auto switched = [&] { return cores.findChildFiles (juce::File::findFiles, false, "*.ok").size() > 0; };
+    auto wait = [&] (int seconds) { for (int i = 0; i < seconds * 10 && ! switched(); ++i) pump (100); };
     if (drop)
     {
        #if JUCE_WINDOWS
         ok (dropOnto ((HWND) w.getWindowHandle(), argv[3]), "the editor takes the file");
        #endif
+        wait (15);
     }
     else
     {
-        // "Update now" sits in the bottom line, left of "+ Add lane"
+        // "Update now" sits in the bottom line, left of "+ Add lane". It is greyed out while the check runs, which takes
+        // longer when the test server has only just started, so click again if nothing happened.
         const auto pos = w.editor().localPointToGlobal (juce::Point<int> (w.editor().getWidth() - 10 - 100 - 8 - 52, w.editor().getHeight() - 10 - 11));
-        std::printf ("         clicking at %d, %d\n", pos.x, pos.y);
-       #if JUCE_WINDOWS
-        SetCursorPos (pos.x, pos.y); pump (200);
-        mouse_event (MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); pump (100); mouse_event (MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-       #endif
+        for (int i = 0; i < 5 && ! switched(); ++i)
+        {
+            std::printf ("         clicking at %d, %d\n", pos.x, pos.y);
+           #if JUCE_WINDOWS
+            SetCursorPos (pos.x, pos.y); pump (200);
+            mouse_event (MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); pump (100); mouse_event (MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+           #endif
+            wait (4);
+        }
     }
-    auto switched = [&] { return cores.findChildFiles (juce::File::findFiles, false, "*.ok").size() > 0; };
-    for (int i = 0; i < 100 && ! switched(); ++i) pump (100);
     ok (switched(), drop ? "dropped file: exchanged" : "Update now: downloaded and exchanged");
     pump (2500);
     if (argc > shot) screenshot (w, argv[shot]);

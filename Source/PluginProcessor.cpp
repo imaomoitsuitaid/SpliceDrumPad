@@ -224,8 +224,8 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
-            if (auto b = pos->getBpm(); b && *b > 1.0) bpm = *b;
-            if (auto q = pos->getPpqPosition()) ppq = *q;
+            if (auto b = pos->getBpm(); b && *b > 1.0 && *b < 2000.0) bpm = *b;
+            if (auto q = pos->getPpqPosition(); q && std::abs (*q) < 1.0e9) ppq = *q;
             playing = pos->getIsPlaying();
         }
     hostPlaying = playing;
@@ -249,7 +249,7 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     {
         if (! wasFree) freePpq = 0.0;
         t = { true, freePpq, bpm };
-        freePpq += n * bpm / 60.0 / getSampleRate();
+        freePpq += n * bpm / 60.0 / sr;
     }
     wasFree = free;
     engine.process (buffer, n, *s, t, &midi);

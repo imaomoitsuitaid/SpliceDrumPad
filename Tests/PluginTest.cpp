@@ -155,6 +155,18 @@ int main (int argc, char** argv)
     work.deleteRecursively();
     const auto root = work.getChildFile ("packs");
     const double sr = 48000.0;
+    {
+        // What a DAW does: no library is handed over, and the memory is not clean (v1.0.0 crashed here).
+        auto* room = ::operator new (sizeof (SpliceDrumPadProcessor), std::align_val_t (alignof (SpliceDrumPadProcessor)));
+        std::memset (room, 0xcd, sizeof (SpliceDrumPadProcessor));
+        auto* p = new (room) SpliceDrumPadProcessor();
+        p->prepareToPlay (sr, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        ed.reset();
+        p->~SpliceDrumPadProcessor();
+        ::operator delete (room, std::align_val_t (alignof (SpliceDrumPadProcessor)));
+        check (true, "starts the way a DAW starts it");
+    }
     testNames();
 
     const auto kick  = put (root, "A/Kicks/a_kick_1.wav", hitSound (44100, 0.4, 0.08, 60, false), 44100);
@@ -334,6 +346,48 @@ int main (int argc, char** argv)
             for (int k = 0; k < 3; ++k) { q.processBlock (b, none); loud = b.getMagnitude (0, 512); if (! (loud < 20.0f)) { check (false, "output exploded"); return 1; } }
         }
         check (true, "300 random edits while playing");
+    }
+
+    // ---- a folder as big as a real one, opened, searched and rescanned while it is still being read ----
+    {
+        const auto big = work.getChildFile ("big");
+        juce::Random r (7);
+        const auto hit = hitSound (44100, 0.05, 0.01, 0, true);
+        const char* names[] = { "BULLYFINGER_snare_oneshot_%", "%_AT_Kick_G", "00%_c__Drum_Beat_170bpm", "MAT_ZO_drum_loop_%_172", "DBM_CK_KICK_%", "FL HP  Hat %%", "Bpm%_Mixer_0%", "SPLC-0%_FX", "%.0% perc (%)", "\xe3\x83\x89\xe3\x83\xa9\xe3\x83\xa0_%" };
+        for (int i = 0; i < 2300; ++i)
+        {
+            juce::String n;
+            for (auto c : juce::String (juce::CharPointer_UTF8 (names[r.nextInt (10)]))) n << (c == '%' ? juce::String (r.nextInt (r.nextBool() ? 12 : 2000)) : juce::String::charToString (c));
+            put (big, "Pack " + juce::String (i % 90) + "/x/" + n + (r.nextBool() ? " a" : "") + ".wav", hit, 44100);
+        }
+        big.getChildFile ("Pack 1/empty.wav").create();
+        big.getChildFile ("Pack 1/broken.wav").replaceWithText ("RIFF....WAVEfmt garbage");
+        put (big, "Pack 1/no_samples.wav", juce::AudioBuffer<float> (1, 0), 44100);
+        {
+            const auto cut = put (big, "Pack 1/cut_off_75_drum_loop.wav", hitSound (44100, 3.0, 0.5, 0, true), 44100);   // header promises more than there is
+            juce::MemoryBlock all; cut.loadFileAsData (all);
+            cut.replaceWithData (all.getData(), all.getSize() / 3);
+        }
+        put (big, "Pack 1/one_sample.wav", hitSound (44100, 0.00003, 1, 0, true), 44100);
+        Library lots (work.getChildFile ("big.settings"));
+        SpliceDrumPadProcessor p (&lots);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* e = dynamic_cast<SpliceDrumPadEditor*> (ed.get());
+        lots.setFolder (big);
+        for (int i = 0; i < 1500 && (lots.isScanning() || lots.items().empty()); ++i)
+        {
+            pump (10);
+            e->browser.showKind (i % 14 - 1);
+            ed->createComponentSnapshot (ed->getLocalBounds());
+            if (i == 5) lots.rescan();
+        }
+        pump (100);
+        bool sorted = true;
+        for (size_t i = 1; i < lots.items().size(); ++i) sorted = sorted && ! lots.items()[i].file.getFileName().isEmpty();
+        check (lots.items().size() > 2000 && sorted, "a folder with " + juce::String ((int) lots.items().size()) + " sounds opens");
+        if (auto* cut = lots.find (big.getChildFile ("Pack 1/cut_off_75_drum_loop.wav").getFullPathName())) { const auto c = *cut; p.setLaneSample (0, c); }
+        for (int i = 0; i < 20; ++i) p.randomise (-1, false, false);
+        lots.rescan(); ed.reset(); pump (50);                   // closing the window during a scan
     }
 
     // ---- editor ----

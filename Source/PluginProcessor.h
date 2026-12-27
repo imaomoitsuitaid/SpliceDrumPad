@@ -5,6 +5,8 @@
 
 class SpliceDrumPadProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
 {
+    std::unique_ptr<juce::SharedResourcePointer<Library>> shared;   // must stay above 'library', which is set up from it
+
 public:
     // library: only given by the tests
     explicit SpliceDrumPadProcessor (Library* library = nullptr);
@@ -70,7 +72,6 @@ private:
     void keepAlive (std::shared_ptr<const void> p) { graveyard.push_back (std::move (p)); }
     juce::String exportName (const juce::String& what) const;
 
-    std::unique_ptr<juce::SharedResourcePointer<Library>> shared;
     Project proj;
     juce::CriticalSection modelLock;                            // hosts may save / load state from another thread
     std::vector<Project> undoStack, redoStack;

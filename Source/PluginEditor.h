@@ -110,12 +110,12 @@ public:
         void returnKeyPressed (int row) override { load (row); }
     };
 
-    // Lanes: name, dice, lock, mute, solo, steps
+    // Lanes: name, favourite, dice, lock, mute, solo, steps
     struct Grid : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
     {
         explicit Grid (SpliceDrumPadEditor& e) : ed (e) {}
-        static constexpr int headWidth = 252, rulerHeight = 20;
-        enum Zone { name, dice, lock, mute, solo, steps, none };
+        static constexpr int headWidth = 276, rulerHeight = 20;
+        enum Zone { name, star, dice, lock, mute, solo, steps, none };
         struct Spot { int lane = -1; Zone zone = none; int step = -1; };
         juce::Rectangle<int> row (int lane) const;
         juce::Rectangle<int> icon (int lane, Zone) const;

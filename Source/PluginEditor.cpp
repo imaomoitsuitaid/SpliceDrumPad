@@ -411,7 +411,7 @@ juce::Rectangle<int> SpliceDrumPadEditor::Grid::icon (int lane, Zone z) const
 {
     const auto r = row (lane).withWidth (headWidth);
     const int right = headWidth - 10, w = 21;
-    const int i = z == solo ? 0 : z == mute ? 1 : z == lock ? 2 : 3;
+    const int i = z == solo ? 0 : z == mute ? 1 : z == lock ? 2 : z == dice ? 3 : 4;
     return juce::Rectangle<int> (right - (i + 1) * (w + 3), 0, w, 20).withCentre ({ right - i * (w + 3) - w / 2, r.getCentreY() });
 }
 
@@ -428,7 +428,7 @@ SpliceDrumPadEditor::Grid::Spot SpliceDrumPadEditor::Grid::find (juce::Point<int
     for (int i = 0; i < (int) proj.lanes.size(); ++i)
         if (row (i).contains (p))
         {
-            for (auto z : { dice, lock, mute, solo }) if (icon (i, z).expanded (1, 3).contains (p)) return { i, z, -1 };
+            for (auto z : { star, dice, lock, mute, solo }) if (icon (i, z).expanded (1, 3).contains (p)) return { i, z, -1 };
             if (p.x < headWidth) return { i, name, -1 };
             const int n = proj.pattern().numSteps();
             const int s = (int) ((p.x - headWidth) * n / juce::jmax (1.0f, (float) (getWidth() - headWidth - 6)));
@@ -462,7 +462,7 @@ void SpliceDrumPadEditor::Grid::paint (juce::Graphics& g)
             g.setColour (i == dropLane ? C::warm.withAlpha (0.25f) : C::accent.withAlpha (0.16f));
             g.fillRect (r.reduced (3, 0));
         }
-        auto head = r.withWidth (icon (i, dice).getX() - 4).withTrimmedLeft (8);
+        auto head = r.withWidth (icon (i, star).getX() - 4).withTrimmedLeft (8);
         g.setColour (col.withAlpha (0.45f + 0.55f * light[(size_t) i]));
         g.fillRoundedRectangle (head.removeFromLeft (5).toFloat().reduced (0.0f, 4.0f), 2.0f);
         head.removeFromLeft (7);
@@ -474,6 +474,7 @@ void SpliceDrumPadEditor::Grid::paint (juce::Graphics& g)
         g.setFont (font (11.0f));
         g.drawText (missing ? "File not found" : l.path.isEmpty() ? "click, then pick a sound" : niceName (l.path), head, juce::Justification::topLeft, true);
 
+        if (l.path.isNotEmpty()) drawStar (g, icon (i, star).toFloat().withSizeKeepingCentre (16.0f, 16.0f), ed.proc.library.isFavourite (l.path));
         for (auto z : { dice, lock, mute, solo })
         {
             const auto b = icon (i, z).toFloat();
@@ -553,6 +554,13 @@ void SpliceDrumPadEditor::Grid::mouseDown (const juce::MouseEvent& e)
     if (spot.zone == mute) ed.proc.edit ([l] (Project& p) { p.lanes[l].mute = ! p.lanes[l].mute; });
     else if (spot.zone == solo) ed.proc.edit ([l] (Project& p) { p.lanes[l].solo = ! p.lanes[l].solo; });
     else if (spot.zone == lock) ed.proc.edit ([l] (Project& p) { p.lanes[l].lock = ! p.lanes[l].lock; });
+    else if (spot.zone == star)
+    {
+        const auto path = ed.proc.project().lanes[l].path;
+        if (path.isEmpty()) return;
+        ed.proc.library.toggleFavourite (path);
+        ed.message ((ed.proc.library.isFavourite (path) ? "Added to the favorites: " : "No longer a favorite: ") + niceName (path));
+    }
     else if (spot.zone == dice)
     {
         ed.selectLane (spot.lane);
@@ -607,6 +615,7 @@ juce::String SpliceDrumPadEditor::Grid::getTooltip()
     switch (find (getMouseXYRelative()).zone)
     {
         case name:  return "Click: hear it and pick a sound for it.  Right-click: more";
+        case star:  return "Favorite: the same star as in the list of sounds";
         case dice:  return "Another sound of the same kind";
         case lock:  return "Locked: random never changes this sound";
         case mute:  return "Mute";
@@ -1000,7 +1009,7 @@ SpliceDrumPadEditor::~SpliceDrumPadEditor()
 void SpliceDrumPadEditor::changeListenerCallback (juce::ChangeBroadcaster* b)
 {
     if (b == &updater->broadcaster) refreshUpdate();
-    else if (b == &proc.library) browser.refresh();
+    else if (b == &proc.library) { browser.refresh(); grid.repaint(); }
     else refresh();
 }
 

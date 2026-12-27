@@ -445,6 +445,18 @@ int main (int argc, char** argv)
         check (p.project().pattern().steps[4][7].vel == 0, "second click switches it off");
         click (e->grid, e->grid.icon (1, SpliceDrumPadEditor::Grid::mute).getCentre().toFloat());
         check (p.project().lanes[1].mute, "M mutes");
+        {
+            const auto path = p.project().lanes[1].path;
+            const bool was = p.library.isFavourite (path);
+            const auto star = e->grid.icon (1, SpliceDrumPadEditor::Grid::star).getCentre().toFloat();
+            click (e->grid, star);
+            const bool on = p.library.isFavourite (path);
+            check (on != was && p.library.find (path)->favourite == on, "the star of a lane is the one in the list");
+            pump (50);
+            shoot (juce::String (argv[2]).replace (".png", "-star.png"));
+            click (e->grid, star);
+            check (p.library.isFavourite (path) == was, "second click takes it back");
+        }
         p.undo();
         e->selectLane (1);
         e->browser.search.clear(); e->browser.showKind ((int) Kind::snare);

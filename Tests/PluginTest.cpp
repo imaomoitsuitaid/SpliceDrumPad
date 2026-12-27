@@ -451,6 +451,53 @@ int main (int argc, char** argv)
         const auto was = p.project().lanes[1].path;
         e->browser.step (e->browser.list.getSelectedRow() > 0 ? -1 : 1);
         check (p.project().lanes[1].path != was, "stepping through the list changes the sound");
+        // ---- presets, the way the buttons use them ----
+        p.presets.folder = work.getChildFile ("presets");
+        p.presets.folder.deleteRecursively();
+        auto same = [] (Project a, Project b) { a.bpm = b.bpm; a.followHost = b.followHost; return a.toTree().isEquivalentTo (b.toTree()); };
+        p.edit ([] (Project& q) { q.patterns[1].steps[0][3] = { 90, 2 }; q.lanes[1].length = 0.4f; q.lanes[2].pitch = -3.0f; q.swing = 0.3f; });
+        const auto first = p.project();
+        e->presetsTab.onClick();
+        const auto utf8 = juce::String::fromUTF8 ("\xe3\x82\xb5\xe3\x83\x93: 1/2");     // Japanese, and characters a file name cannot have
+        e->presets.name.setText (utf8);
+        e->presets.saveButton.onClick();
+        check (e->presets.rows.size() == 1 && e->presets.list.getSelectedRow() == 0 && e->presets.rows[0].name.startsWith (utf8.substring (0, 2)), "preset saved: " + e->presets.rows[0].info);
+        p.edit ([] (Project& q) { q = Project::createDefault(); q.followHost = false; q.pattern().steps[2][1] = { 70, 1 }; });
+        const auto second = p.project();
+        for (int i = 0; i < 3; ++i) e->presets.save();
+        check (e->presets.rows.size() == 4 && p.presets.folder.getChildFile ("Preset 3.sdpreset").existsAsFile(), "without a name they are numbered, none is overwritten");
+        const auto at = [&] (const juce::File& f) { for (int i = 0; i < (int) e->presets.rows.size(); ++i) if (e->presets.rows[(size_t) i].file == f) return i; return -1; };
+        const auto japanese = p.presets.folder.findChildFiles (juce::File::findFiles, false, utf8.substring (0, 2) + "*")[0];
+        p.setTempo (140.0);
+        e->presets.load (at (japanese));
+        check (same (p.project(), first) && ! p.project().followHost && p.currentBpm() == 140.0, "preset brings back sounds, settings and patterns, not the tempo");
+        check (p.numMissing() == 0 && p.getSnapshot()->samples[1] != nullptr, "its sounds are there");
+        shoot (juce::String (argv[2]).replace (".png", "-presets.png"));
+        p.undo();
+        check (same (p.project(), second), "undo after loading a preset");
+        e->presets.startRename (at (japanese));
+        e->presets.renamer.setText ("Preset 2");
+        e->presets.renamer.onReturnKey();
+        check (e->presets.rows.size() == 4 && ! japanese.exists() && p.presets.folder.getChildFile ("Preset 4.sdpreset").existsAsFile(), "renaming to a name in use keeps both");
+        {
+            SpliceDrumPadProcessor other (&p.library);
+            check (other.loadPreset (p.presets.folder.getChildFile ("Preset 4.sdpreset")) && same (other.project(), first), "another instance loads it");
+            auto gone = first; gone.lanes[1].path = work.getChildFile ("gone.wav").getFullPathName();
+            const auto f = p.presets.add ("Gone", gone);
+            check (other.loadPreset (f) && other.numMissing() == 1, "a preset with a deleted sound still loads");
+            const auto before = other.project();
+            f.replaceWithText ("<SpliceDrumPad>broken");
+            check (! other.loadPreset (f) && same (other.project(), before), "a broken preset changes nothing");
+        }
+        e->presets.refresh();
+        e->presets.search.setText ("preset 3", false); e->presets.show();
+        check (e->presets.rows.size() == 1, "search");
+        e->presets.search.clear(); e->presets.show();
+        click (e->grid, e->grid.cell (4, 7).getCentre());
+        check (e->presets.isVisible(), "entering steps keeps the preset page");
+        click (e->grid, { 60.0f, (float) e->grid.row (1).getCentreY() });
+        check (e->browser.isVisible() && ! e->presets.isVisible(), "clicking a lane's name shows the sounds");
+        e->presets.load (at (p.presets.folder.getChildFile ("Preset 4.sdpreset")));
         ed->setSize (1040, 600); e->selectLane (6);
         p.edit ([] (Project& q) { q.pattern().bars = 4; while (q.lanes.size() < 12) q.lanes.push_back ({}); });
         pump (100);

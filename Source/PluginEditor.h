@@ -77,6 +77,39 @@ public:
         void returnKeyPressed (int) override { step (0); }
     };
 
+    // The other page of the left side: save and load everything at once
+    struct PresetList : public juce::Component, private juce::ListBoxModel
+    {
+        explicit PresetList (SpliceDrumPadEditor&);
+        void resized() override;
+        void paint (juce::Graphics&) override;
+        void refresh();                                         // reads the folder
+        void show();                                            // applies the search
+        void step (int delta);
+        void load (int row);
+        void save();
+        void menu (int row);
+        void startRename (int row);
+        void endRename (bool keep);
+        void select (const juce::File&);
+
+        SpliceDrumPadEditor& ed;
+        juce::TextEditor name, renamer;
+        SearchBox search;
+        juce::TextButton saveButton { "Save" };
+        juce::Label count;
+        juce::ListBox list { {}, this };
+        std::vector<Preset> all, rows;
+        juce::File current, renaming;                           // current: loaded or saved last
+
+        int getNumRows() override { return (int) rows.size(); }
+        void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+        void listBoxItemClicked (int, const juce::MouseEvent&) override;
+        void listWasScrolled() override { endRename (true); }
+        juce::String getTooltipForRow (int) override { return "Click: load the sounds and patterns.  Right-click: more"; }
+        void returnKeyPressed (int row) override { load (row); }
+    };
+
     // Lanes: name, dice, lock, mute, solo, steps
     struct Grid : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
     {
@@ -149,6 +182,9 @@ public:
     int selected = 0;
 
     Browser browser;
+    PresetList presets;
+    juce::TextButton soundsTab { "Sounds" }, presetsTab { "Presets" };
+    void showPresets (bool);
     Grid grid;
     Detail detail;
 

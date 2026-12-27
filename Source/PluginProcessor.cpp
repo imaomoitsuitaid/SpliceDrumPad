@@ -105,6 +105,26 @@ int SpliceDrumPadProcessor::randomise (int lane, bool favouritesOnly, bool dryOn
     return changed;
 }
 
+bool SpliceDrumPadProcessor::loadPreset (const juce::File& f)
+{
+    Project q;
+    if (! Presets::read (f, q)) return false;
+    edit ([&] (Project& p)
+    {
+        q.bpm = p.bpm;
+        q.followHost = p.followHost;
+        p = q;
+    });
+    return true;
+}
+
+int SpliceDrumPadProcessor::numMissing() const
+{
+    int n = 0;
+    for (int i = 0; i < (int) proj.lanes.size(); ++i) n += isMissing (i) ? 1 : 0;
+    return n;
+}
+
 bool SpliceDrumPadProcessor::isMissing (int lane) const
 {
     return current != nullptr && proj.lanes[(size_t) lane].path.isNotEmpty() && current->samples[(size_t) lane] == nullptr;

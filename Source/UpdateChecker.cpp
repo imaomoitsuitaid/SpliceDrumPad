@@ -141,6 +141,11 @@ bool UpdateChecker::doCheck()
                                              .withConnectionTimeoutMs (6000)
                                              .withStatusCode (&status)
                                              .withExtraHeaders ("Accept: application/vnd.github+json\r\nUser-Agent: SpliceDrumPad"));
+    if (status == 404)          // what GitHub answers for a private repository
+    {
+        setState (State::failed, "v" + currentVersion() + " - to update, drop the new Core file here");
+        return false;
+    }
     if (stream == nullptr || status != 200)
     {
         setState (State::failed, "v" + currentVersion() + " (update check failed" + (status > 0 ? ": HTTP " + juce::String (status) : juce::String()) + ")");
@@ -248,13 +253,49 @@ bool UpdateChecker::downloadCore (const ReleaseInfo& info)
         }
     }
 
-    juce::MessageManager::callAsync ([core]
+    switchSoon (core, "Could not switch while running - click again to use the installer");
+    return true;
+}
+
+void UpdateChecker::switchSoon (const juce::File& core, const juce::String& textIfFailed)
+{
+    juce::MessageManager::callAsync ([core, textIfFailed]
     {
         juce::SharedResourcePointer<UpdateChecker> self;        // the editor and the processor are gone after a successful switch
         self->stopThread (8000);
         if (HotReloadCore::switchTo (core)) return;
         self->coreFailed = true;
-        self->setState (State::updateAvailable, "Could not switch while running - click again to use the installer");
+        self->setState (self->getLatest().version.isNotEmpty() ? State::updateAvailable : State::failed, textIfFailed);
     });
-    return true;
+}
+
+bool UpdateChecker::isCoreFile (const juce::String& path)
+{
+    const auto name = juce::File::createFileWithoutCheckingPath (path).getFileName();
+    return name.startsWithIgnoreCase ("SpliceDrumPad-Core") && name.endsWithIgnoreCase (".dll");
+}
+
+void UpdateChecker::installFile (const juce::File& file)
+{
+    if (isThreadRunning()) return;                              // a check or a download is on its way
+    auto refuse = [this] (const juce::String& why) { setState (getLatest().version.isNotEmpty() ? getState() : State::failed, why); };
+
+    const int abi = HotReloadCore::shellAbi();
+    if (abi == 0) return refuse ("Drop it onto the plug-in in your DAW");
+    if (file.getFileName().substring (juce::String ("SpliceDrumPad-Core").length()).getIntValue() != abi)
+        return refuse ("This version needs the installer");
+
+    const auto version = file.getVersion().trim();              // the file's name does not say it
+    if (version.isEmpty() || file.getSize() < 100 * 1024) return refuse ("This file is damaged - download it again");
+    if (! UpdateUtils::isNewer (version, currentVersion())) return refuse ("That file is v" + version + " (you have v" + currentVersion() + ")");
+
+    juce::StringArray numbers; numbers.addTokens (version, ".", "");
+    while (numbers.size() > 3) numbers.remove (3);              // Windows may add a fourth number, the shell expects three
+    const auto core = HotReloadCore::downloadFolder ("Splice Drum Pad").getChildFile (HotReloadCore::coreFileName (numbers.joinIntoString (".")));
+    core.getParentDirectory().createDirectory();
+    if (! (core.existsAsFile() && core.hasIdenticalContentTo (file)) && ! file.copyFileTo (core))
+        return refuse ("Could not copy the file");
+
+    setState (State::downloading, "Switching to v" + version + "...");
+    switchSoon (core, "Could not switch while running - use the installer");
 }

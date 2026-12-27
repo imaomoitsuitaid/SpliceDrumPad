@@ -40,6 +40,10 @@ public:
     void checkNow();                       // safe to call repeatedly; runs in background
     void downloadAndInstall();             // inside the shell: exchange the plug-in at once; else on Windows: download the installer & run it; others: open the release page
 
+    // A core file from the release page, dropped onto the editor (for a private repository, where the check above finds nothing).
+    static bool isCoreFile (const juce::String& path);
+    void installFile (const juce::File&);  // message thread
+
     State getState() const;
     juce::String getStatusText() const;
     ReleaseInfo getLatest() const;
@@ -55,6 +59,7 @@ private:
     bool doCheck();
     bool doDownload();
     bool downloadCore (const ReleaseInfo&);
+    static void switchSoon (const juce::File& core, const juce::String& textIfFailed);
     bool download (const juce::String& url, const juce::File& target);
     bool coreFailed = false;               // then the next click takes the installer
 

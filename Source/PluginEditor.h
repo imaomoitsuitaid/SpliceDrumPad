@@ -4,6 +4,7 @@
 
 class SpliceDrumPadEditor : public juce::AudioProcessorEditor,
                             public juce::DragAndDropContainer,
+                            public juce::FileDragAndDropTarget,
                             private juce::ChangeListener,
                             private juce::Timer
 {
@@ -13,6 +14,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return files.size() == 1 && UpdateChecker::isCoreFile (files[0]); }
+    void filesDropped (const juce::StringArray& files, int, int) override  { updater->installFile (juce::File (files[0])); }
 
     // ---- pieces (public for the snapshot tool) ----
     struct Look : public juce::LookAndFeel_V4

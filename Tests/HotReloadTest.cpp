@@ -9,10 +9,10 @@
 #include <atomic>
 #include <cstdio>
 #include <thread>
+#include <utility>
 #if JUCE_WINDOWS
  #define NOMINMAX
  #include <windows.h>
- #include <shlobj.h>
 #endif
 
 static int failures = 0;
@@ -140,37 +140,39 @@ static void screenshot (Window& w, const juce::String& file)
 }
 
 #if JUCE_WINDOWS
-static bool dropOnto (HWND parent, const juce::String& path)
+// Stands in for the Explorer: a small window from which a file is dragged with the real mouse.
+struct DragSource : juce::Component
 {
-    // the plug-in's window registered its drop target with OLE, which keeps it in this property of the window
-    static const char* const prop = "OleDropTargetInterface";
-    HWND target = nullptr;
-    EnumChildWindows (parent, [] (HWND h, LPARAM out) -> BOOL { if (GetPropA (h, prop) == nullptr) return TRUE; *(HWND*) out = h; return FALSE; }, (LPARAM) &target);
-    if (target == nullptr) return false;
-    auto* drop = (IDropTarget*) GetPropA (target, prop);
-
-    bool done = false;
-    if (auto* pidl = ILCreateFromPathW (path.toWideCharPointer()))
+    explicit DragSource (const juce::String& f) : file (f)
     {
-        IShellFolder* folder = nullptr; PCUITEMID_CHILD child = nullptr; IDataObject* data = nullptr;
-        if (SUCCEEDED (SHBindToParent (pidl, IID_IShellFolder, (void**) &folder, &child)))
-        {
-            if (SUCCEEDED (folder->GetUIObjectOf (nullptr, 1, &child, IID_IDataObject, nullptr, (void**) &data)))
-            {
-                RECT r; GetWindowRect (target, &r);
-                const POINTL at { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
-                DWORD effect = DROPEFFECT_COPY;
-                drop->DragEnter (data, MK_LBUTTON, at, &effect); pump (50);
-                effect = DROPEFFECT_COPY; drop->DragOver (MK_LBUTTON, at, &effect);
-                done = effect != DROPEFFECT_NONE;
-                effect = DROPEFFECT_COPY; drop->Drop (data, 0, at, &effect);
-                data->Release();
-            }
-            folder->Release();
-        }
-        ILFree (pidl);
+        setBounds (20, 640, 60, 40);
+        setAlwaysOnTop (true);
+        addToDesktop (0);
+        setVisible (true);
     }
-    return done;
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::orange); }
+    void mouseDrag (const juce::MouseEvent&) override
+    {
+        if (! std::exchange (started, true))
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file }, false, this, [this] { finished = true; });
+    }
+    juce::String file;
+    bool started = false, finished = false;
+};
+
+static void dragTo (DragSource& source, juce::Point<int> to)
+{
+    const auto from = source.getScreenBounds().getCentre();
+    SetCursorPos (from.x, from.y); pump (200);
+    mouse_event (MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); pump (100);
+    for (int i = 1; i <= 20; ++i)
+    {
+        const auto p = from + (to - from) * i / 20;
+        SetCursorPos (p.x, p.y); mouse_event (MOUSEEVENTF_MOVE, 0, 0, 0, 0); pump (40);
+    }
+    pump (300);
+    mouse_event (MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    for (int i = 0; i < 30 && ! source.finished; ++i) pump (100);
 }
 #endif
 
@@ -193,7 +195,10 @@ static int runUpdate (int argc, char** argv, bool drop)
     if (drop)
     {
        #if JUCE_WINDOWS
-        ok (dropOnto ((HWND) w.getWindowHandle(), argv[3]), "the editor takes the file");
+        DragSource source (argv[3]);
+        pump (300);
+        dragTo (source, w.editor().getScreenBounds().getCentre());
+        ok (source.started && source.finished, "file dragged onto the editor");
        #endif
         wait (15);
     }

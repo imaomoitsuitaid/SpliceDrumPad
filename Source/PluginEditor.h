@@ -14,8 +14,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
-    bool isInterestedInFileDrag (const juce::StringArray& files) override { return files.size() == 1 && UpdateChecker::isCoreFile (files[0]); }
-    void filesDropped (const juce::StringArray& files, int, int) override  { updater->installFile (juce::File (files[0])); }
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { std::printf ("         [plug-in] asked about %s\n", files.joinIntoString (",").toRawUTF8()); std::fflush (stdout); return files.size() == 1 && UpdateChecker::isCoreFile (files[0]); }
+    void filesDropped (const juce::StringArray& files, int, int) override  { std::printf ("         [plug-in] filesDropped, version %s\n", juce::File (files[0]).getVersion().toRawUTF8()); std::fflush (stdout); updater->installFile (juce::File (files[0])); }
 
     // ---- pieces (public for the snapshot tool) ----
     struct Look : public juce::LookAndFeel_V4

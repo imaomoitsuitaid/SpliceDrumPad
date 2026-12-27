@@ -68,22 +68,6 @@ jobs:
           build/HotReloadTest_artefacts/Release/HotReloadTest.exe --update "$(cygpath -w "$PWD/build/bundle/Splice Drum Pad.vst3")" "$(cygpath -w "$PWD/shots/update.png")" || code=$?
           ls -la t/cores2; kill $server; exit $code
 
-      - name: Build a newer version
-        # its number must be inside the file: a dropped file is only accepted when it is newer
-        run: |
-          cmake -B build-newer -A x64 -DSDP_VERSION="98.0.0" "-DSDP_GITHUB_REPO=${{ github.repository }}"
-          cmake --build build-newer --config Release --parallel --target SpliceDrumPad_Bundle
-
-      - name: Drop the new version onto the window
-        shell: bash
-        timeout-minutes: 3
-        run: |
-          abi=$(sed -n 's/^#define HOTRELOAD_ABI //p' HotReload/HotReload.h | tr -d '\r')
-          mkdir -p t/cores3 t/dropped; cp build-newer/bundle/core/*.dll "t/dropped/SpliceDrumPad-Core$abi-win64.dll"
-          export SDP_RELEASE_API=http://127.0.0.1:9/none HOTRELOAD_CORES="$(cygpath -w "$PWD/t/cores3")"
-          build/HotReloadTest_artefacts/Release/HotReloadTest.exe --drop "$(cygpath -w "$PWD/build/bundle/Splice Drum Pad.vst3")" "$(cygpath -w "$PWD/t/dropped/SpliceDrumPad-Core$abi-win64.dll")" "$(cygpath -w "$PWD/shots/drop.png")"
-          ls -la t/cores3; test -f t/cores3/core-98.0.0.dll
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:

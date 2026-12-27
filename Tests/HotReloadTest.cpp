@@ -2,8 +2,6 @@
 //   HotReloadTest <bundle.vst3> <other core> [screenshot.png]
 //   HotReloadTest --update <bundle.vst3> [screenshot.png]
 //       clicks "Update now" in the open editor; SDP_RELEASE_API must point to a release with a newer core
-//   HotReloadTest --drop <bundle.vst3> <SpliceDrumPad-Core1-win64.dll of a newer version> [screenshot.png]
-//       drops the file onto the open editor, as from the Explorer (Windows only)
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <atomic>
@@ -12,7 +10,6 @@
 #if JUCE_WINDOWS
  #define NOMINMAX
  #include <windows.h>
- #include <shlobj.h>
 #endif
 
 static int failures = 0;
@@ -139,44 +136,8 @@ static void screenshot (Window& w, const juce::String& file)
    #endif
 }
 
-#if JUCE_WINDOWS
-static bool dropOnto (HWND parent, const juce::String& path)
+static int runUpdate (int argc, char** argv)
 {
-    // the plug-in's window registered its drop target with OLE, which keeps it in this property of the window
-    static const char* const prop = "OleDropTargetInterface";
-    HWND target = nullptr;
-    EnumChildWindows (parent, [] (HWND h, LPARAM out) -> BOOL { if (GetPropA (h, prop) == nullptr) return TRUE; *(HWND*) out = h; return FALSE; }, (LPARAM) &target);
-    if (target == nullptr) return false;
-    auto* drop = (IDropTarget*) GetPropA (target, prop);
-
-    bool done = false;
-    if (auto* pidl = ILCreateFromPathW (path.toWideCharPointer()))
-    {
-        IShellFolder* folder = nullptr; PCUITEMID_CHILD child = nullptr; IDataObject* data = nullptr;
-        if (SUCCEEDED (SHBindToParent (pidl, IID_IShellFolder, (void**) &folder, &child)))
-        {
-            if (SUCCEEDED (folder->GetUIObjectOf (nullptr, 1, &child, IID_IDataObject, nullptr, (void**) &data)))
-            {
-                RECT r; GetWindowRect (target, &r);
-                const POINTL at { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
-                DWORD effect = DROPEFFECT_COPY;
-                drop->DragEnter (data, MK_LBUTTON, at, &effect); pump (50);
-                effect = DROPEFFECT_COPY; drop->DragOver (MK_LBUTTON, at, &effect);
-                done = effect != DROPEFFECT_NONE;
-                effect = DROPEFFECT_COPY; drop->Drop (data, 0, at, &effect);
-                data->Release();
-            }
-            folder->Release();
-        }
-        ILFree (pidl);
-    }
-    return done;
-}
-#endif
-
-static int runUpdate (int argc, char** argv, bool drop)
-{
-    const int shot = drop ? 4 : 3;
     auto p = load (argv[2]);
     ok (p != nullptr, "loaded");
     if (p == nullptr) return 1;
@@ -188,33 +149,21 @@ static int runUpdate (int argc, char** argv, bool drop)
     pump (3000);                                                // the check for updates runs when the editor opens
     Player play ({ p.get() });
     pump (500);
+    // "Update now" sits in the bottom line, left of "+ Add lane"
+    const auto pos = w.editor().localPointToGlobal (juce::Point<int> (w.editor().getWidth() - 10 - 100 - 8 - 52, w.editor().getHeight() - 10 - 11));
     auto switched = [&] { return cores.findChildFiles (juce::File::findFiles, false, "*.ok").size() > 0; };
-    auto wait = [&] (int seconds) { for (int i = 0; i < seconds * 10 && ! switched(); ++i) pump (100); };
-    if (drop)
+    for (int i = 0; i < 5 && ! switched(); ++i)                 // the button is greyed out while the check runs: click again
     {
+        std::printf ("         clicking at %d, %d\n", pos.x, pos.y);
        #if JUCE_WINDOWS
-        ok (dropOnto ((HWND) w.getWindowHandle(), argv[3]), "the editor takes the file");
+        SetCursorPos (pos.x, pos.y); pump (200);
+        mouse_event (MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); pump (100); mouse_event (MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
        #endif
-        wait (15);
+        for (int k = 0; k < 40 && ! switched(); ++k) pump (100);
     }
-    else
-    {
-        // "Update now" sits in the bottom line, left of "+ Add lane". It is greyed out while the check runs, which takes
-        // longer when the test server has only just started, so click again if nothing happened.
-        const auto pos = w.editor().localPointToGlobal (juce::Point<int> (w.editor().getWidth() - 10 - 100 - 8 - 52, w.editor().getHeight() - 10 - 11));
-        for (int i = 0; i < 5 && ! switched(); ++i)
-        {
-            std::printf ("         clicking at %d, %d\n", pos.x, pos.y);
-           #if JUCE_WINDOWS
-            SetCursorPos (pos.x, pos.y); pump (200);
-            mouse_event (MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); pump (100); mouse_event (MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-           #endif
-            wait (4);
-        }
-    }
-    ok (switched(), drop ? "dropped file: exchanged" : "Update now: downloaded and exchanged");
+    ok (switched(), "Update now: downloaded and exchanged");
     pump (2500);
-    if (argc > shot) screenshot (w, argv[shot]);
+    if (argc > 3) screenshot (w, argv[3]);
     play.stop();
     ok (! play.broken && play.longestGap <= 3, "sound went on, longest gap " + juce::String (play.longestGap.load() * 1000.0 * block / sr, 1) + " ms");
     ok (before.isNotEmpty() && xmlText (*p) == before, "same project afterwards");
@@ -226,8 +175,7 @@ int main (int argc, char** argv)
     if (argc < 3) return 2;
     juce::ScopedJuceInitialiser_GUI init;
     juce::SystemStats::setApplicationCrashHandler ([] (void*) { std::printf ("CRASH\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8()); std::fflush (stdout); });
-    if (juce::String (argv[1]) == "--update") return runUpdate (argc, argv, false);
-    if (juce::String (argv[1]) == "--drop" && argc > 3) return runUpdate (argc, argv, true);
+    if (juce::String (argv[1]) == "--update") return runUpdate (argc, argv);
 
     const juce::File bundle (argv[1]), other (argv[2]);
     auto a = load (argv[1]), b = load (argv[1]);

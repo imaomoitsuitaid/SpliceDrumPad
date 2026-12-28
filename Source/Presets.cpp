@@ -24,6 +24,14 @@ static juce::String describe (const Project& p, bool pattern)
     return juce::String (sounds) + (sounds == 1 ? " sound" : " sounds") + (sounds > 0 ? ":  " + kinds.joinIntoString (", ") : juce::String());
 }
 
+// Mute, solo and lock are how you are working right now, not part of the sound: they stay as they are.
+static void putSound (Lane& to, const Lane& from)
+{
+    const auto now = to;
+    to = from;
+    to.mute = now.mute; to.solo = now.solo; to.lock = now.lock;
+}
+
 static int applySounds (Project& p, const Project& kit)
 {
     std::vector<const Lane*> rest;
@@ -36,16 +44,16 @@ static int applySounds (Project& p, const Project& kit)
     {
         auto& l = p.lanes[i];
         const auto it = std::find_if (rest.begin(), rest.end(), [&l] (const Lane* k) { return k->kind == l.kind && k->loop == l.loop; });
-        if (it != rest.end()) { l = **it; rest.erase (it); }
+        if (it != rest.end()) { putSound (l, **it); rest.erase (it); }
         else if (! hasSteps (p, i)) open.push_back (i);            // (a lane with steps keeps its sound, or part of the pattern would fall silent)
     }
     for (auto i : open)
     {
         if (rest.empty()) { p.lanes[i].path.clear(); continue; }
-        p.lanes[i] = *rest.front();
+        putSound (p.lanes[i], *rest.front());
         rest.erase (rest.begin());
     }
-    while (! rest.empty() && p.lanes.size() < (size_t) maxLanes) { p.lanes.push_back (*rest.front()); rest.erase (rest.begin()); }
+    while (! rest.empty() && p.lanes.size() < (size_t) maxLanes) { p.lanes.push_back ({}); putSound (p.lanes.back(), *rest.front()); rest.erase (rest.begin()); }
     p.master = kit.master;
     return (int) rest.size();
 }
@@ -108,6 +116,7 @@ static juce::ValueTree onlyTheSounds (const Project& p)
     auto t = p.toTree();
     for (int i = t.getNumChildren(); --i >= 0;) if (t.getChild (i).hasType ("Pattern")) t.removeChild (i, nullptr);
     for (auto* what : { "current", "swing", "bpm", "followHost" }) t.removeProperty (what, nullptr);
+    for (auto lane : t) for (auto* what : { "mute", "solo", "lock" }) lane.removeProperty (what, nullptr);
     return t;
 }
 

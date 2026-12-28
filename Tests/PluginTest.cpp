@@ -517,7 +517,7 @@ int main (int argc, char** argv)
         auto same = [] (Project a, Project b) { a.bpm = b.bpm; a.followHost = b.followHost; return a.toTree().isEquivalentTo (b.toTree()); };
         auto sameSteps = [] (const Project& a, const Project& b) { for (size_t i = 0; i < (size_t) numPatterns; ++i) if (a.patterns[i].bars != b.patterns[i].bars || a.patterns[i].steps != b.patterns[i].steps) return false; return a.swing == b.swing && a.current == b.current; };
         auto sameSounds = [] (Project a, Project b) { b.patterns = a.patterns; b.swing = a.swing; b.current = a.current; b.bpm = a.bpm; b.followHost = a.followHost;
-                                                      for (auto* q : { &a, &b }) for (auto& l : q->lanes) if (l.path.isEmpty()) l = {};
+                                                      for (auto* q : { &a, &b }) for (auto& l : q->lanes) { if (l.path.isEmpty()) l = {}; l.mute = l.solo = l.lock = false; }
                                                       return a.toTree().isEquivalentTo (b.toTree()); };
         p.edit ([] (Project& q) { q.patterns[1].steps[0][3] = { 90, 2 }; q.lanes[1].length = 0.4f; q.lanes[2].pitch = -3.0f; q.swing = 0.3f; });
         const auto first = p.project();
@@ -555,6 +555,29 @@ int main (int argc, char** argv)
             while (got.lanes.size() < (size_t) maxLanes) { got.patterns[0].steps[got.lanes.size()][0] = { 100, 1 }; got.lanes.push_back (lane (Kind::perc, kick)); }
             Project more; more.lanes = { lane (Kind::fill, snare), lane (Kind::other, snare), lane (Kind::fx, snare), lane (Kind::fx, kick) };
             check (p.presets.apply (got, more) == 1 && got.lanes.size() == (size_t) maxLanes, "sounds without room are counted");
+            {
+                // mute, solo and lock: not saved, and ignored in older files that have them
+                auto muted = first;
+                muted.lanes[0].mute = muted.lanes[1].solo = muted.lanes[2].lock = true;
+                const auto fresh = p.presets.add ("Muted", muted);
+                const auto text = fresh.loadFileAsString();
+                check (! text.contains ("mute") && ! text.contains ("solo") && ! text.contains ("lock"), "mute, solo and lock are not in the file");
+                const auto older = p.presets.folder.getChildFile ("older.sdpreset");
+                muted.toTree().createXml()->writeTo (older);
+                const auto was = p.project();
+                p.edit ([] (Project& q) { for (auto& l : q.lanes) l.mute = l.solo = l.lock = false; q.lanes[1].mute = q.lanes[2].solo = q.lanes[0].lock = true; });
+                for (auto& f : { fresh, older })
+                {
+                    p.loadPreset (p.presets, f);
+                    const auto& l = p.project().lanes;
+                    check (! l[0].mute && l[1].mute && ! l[1].solo && l[2].solo && ! l[2].lock && l[0].lock && l[1].path == first.lanes[1].path, "loading " + f.getFileName() + " leaves them as they are");
+                }
+                Project empty; empty.lanes.clear();
+                p.presets.apply (empty, muted);
+                check (! empty.lanes.empty() && std::none_of (empty.lanes.begin(), empty.lanes.end(), [] (const Lane& l) { return l.mute || l.solo || l.lock; }), "new lanes are not muted");
+                while (p.canUndo() && ! same (p.project(), was)) p.undo();
+                fresh.deleteFile(); older.deleteFile();
+            }
             // a preset as v1.2.2 wrote it
             const auto f = p.presets.folder.getChildFile ("old.sdpreset");
             first.toTree().createXml()->writeTo (f);

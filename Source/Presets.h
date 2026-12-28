@@ -3,7 +3,7 @@
 
 // ============================================================================
 //  Presets, one file each. Two kinds:
-//    sounds    the kit (sounds, their settings, volume), in Documents/Splice Drum Pad/Presets. Holds the paths of the
+//    sounds    the kit (sounds, their settings, volume; not mute, solo, lock), in Documents/Splice Drum Pad/Presets. Holds the paths of the
 //              samples, not the samples.
 //    patterns  the steps of one pattern with its swing, in Documents/Splice Drum Pad/Pattern presets
 //  Loading one kind leaves the other alone.

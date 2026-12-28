@@ -28,8 +28,8 @@ public:
     // Another sound of the same kind for one lane, or for all lanes that are not locked (-1). Returns how many changed.
     int randomise (int lane, bool favouritesOnly, bool dryOnly);
 
-    // Replaces the sounds, not the patterns. One undo step. Returns how many sounds found no room, -1 if the file cannot be read.
-    int loadPreset (const juce::File&);
+    // One undo step. Returns how many lanes of the preset found no room, -1 if the file cannot be read.
+    int loadPreset (const Presets&, const juce::File&);
     int numMissing() const;                                     // lanes whose file could not be read
 
     void previewFile (const juce::File&);
@@ -50,7 +50,7 @@ public:
     juce::StringArray exportStems();
 
     Library& library;
-    Presets presets { exportFolder().getChildFile ("Presets") };
+    Presets presets { exportFolder().getChildFile ("Presets") }, patternPresets { exportFolder().getChildFile ("Pattern presets"), true };
     Engine engine;
 
     // ---- AudioProcessor ----

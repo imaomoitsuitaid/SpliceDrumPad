@@ -77,10 +77,10 @@ public:
         void returnKeyPressed (int) override { step (0); }
     };
 
-    // The other page of the left side: save and load all sounds at once
+    // The other pages of the left side: save and load all sounds at once, or a pattern
     struct PresetList : public juce::Component, private juce::ListBoxModel
     {
-        explicit PresetList (SpliceDrumPadEditor&);
+        PresetList (SpliceDrumPadEditor&, Presets&);
         void resized() override;
         void paint (juce::Graphics&) override;
         void refresh();                                         // reads the folder
@@ -94,6 +94,7 @@ public:
         void select (const juce::File&);
 
         SpliceDrumPadEditor& ed;
+        Presets& store;
         juce::TextEditor name, renamer;
         SearchBox search;
         juce::TextButton saveButton { "Save" };
@@ -106,7 +107,7 @@ public:
         void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
         void listBoxItemClicked (int, const juce::MouseEvent&) override;
         void listWasScrolled() override { endRename (true); }
-        juce::String getTooltipForRow (int) override { return "Click: load these sounds, the pattern stays.  Right-click: more"; }
+        juce::String getTooltipForRow (int) override { return store.patterns ? "Click: load this pattern, the sounds stay.  Right-click: more" : "Click: load these sounds, the pattern stays.  Right-click: more"; }
         void returnKeyPressed (int row) override { load (row); }
     };
 
@@ -182,9 +183,11 @@ public:
     int selected = 0;
 
     Browser browser;
-    PresetList presets;
-    juce::TextButton soundsTab { "Sounds" }, presetsTab { "Presets" };
-    void showPresets (bool);
+    PresetList presets, patternPresets;
+    juce::TextButton soundsTab { "Sounds" }, presetsTab { "Sound presets" }, patternsTab { "Pattern presets" };
+    enum class Page { sounds, soundPresets, patternPresets };
+    void showPage (Page);
+    PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : nullptr; }
     Grid grid;
     Detail detail;
 

@@ -528,7 +528,10 @@ int main (int argc, char** argv)
         check (e->presets.rows.size() == 1 && e->presets.list.getSelectedRow() == 0 && e->presets.rows[0].name.startsWith (utf8.substring (0, 2)), "preset saved: " + e->presets.rows[0].info);
         p.edit ([] (Project& q) { q = Project::createDefault(); q.followHost = false; q.pattern().steps[2][1] = { 70, 1 }; });
         const auto second = p.project();
-        for (int i = 0; i < 3; ++i) e->presets.save();
+        e->presets.save();
+        check (e->presets.rows.size() == 1, "without sounds there is nothing to save");
+        for (int i = 0; i < 3; ++i) p.presets.add ({}, p.project());
+        e->presets.refresh();
         check (e->presets.rows.size() == 4 && p.presets.folder.getChildFile ("Preset 3.sdpreset").existsAsFile(), "without a name they are numbered, none is overwritten");
         const auto at = [&] (const juce::File& f) { for (int i = 0; i < (int) e->presets.rows.size(); ++i) if (e->presets.rows[(size_t) i].file == f) return i; return -1; };
         const auto japanese = p.presets.folder.findChildFiles (juce::File::findFiles, false, utf8.substring (0, 2) + "*")[0];
@@ -545,18 +548,18 @@ int main (int argc, char** argv)
             kit.lanes = { lane (Kind::hat, snare), lane (Kind::topLoop, loop, true), lane (Kind::tom, snare), lane (Kind::kick, snare) };
             kit.patterns[0].steps[0].fill ({ 100, 1 });
             auto got = now;
-            const int left = Presets::apply (got, kit);
+            const int left = p.presets.apply (got, kit);
             check (left == 0 && sameSteps (got, now) && got.lanes.size() == 5 && got.lanes[0].kind == Kind::kick && got.lanes[0].path == snare.getFullPathName()
                    && got.lanes[1].kind == Kind::clap && got.lanes[1].path == snare.getFullPathName() && got.lanes[2].kind == Kind::hat && got.lanes[2].path == snare.getFullPathName()
                    && got.lanes[3].kind == Kind::topLoop && got.lanes[4].kind == Kind::tom, "sounds go to the lane of their kind, a lane with steps is never lost");
             while (got.lanes.size() < (size_t) maxLanes) { got.patterns[0].steps[got.lanes.size()][0] = { 100, 1 }; got.lanes.push_back (lane (Kind::perc, kick)); }
             Project more; more.lanes = { lane (Kind::fill, snare), lane (Kind::other, snare), lane (Kind::fx, snare), lane (Kind::fx, kick) };
-            check (Presets::apply (got, more) == 1 && got.lanes.size() == (size_t) maxLanes, "sounds without room are counted");
+            check (p.presets.apply (got, more) == 1 && got.lanes.size() == (size_t) maxLanes, "sounds without room are counted");
             // a preset as v1.2.2 wrote it
             const auto f = p.presets.folder.getChildFile ("old.sdpreset");
             first.toTree().createXml()->writeTo (f);
             const auto was = p.project();
-            check (p.loadPreset (f) == 0 && sameSteps (p.project(), was) && sameSounds (p.project(), first), "an older preset leaves the pattern alone as well");
+            check (p.loadPreset (p.presets, f) == 0 && sameSteps (p.project(), was) && sameSounds (p.project(), first), "an older preset leaves the pattern alone as well");
             p.undo();
             f.deleteFile();
         }
@@ -570,13 +573,13 @@ int main (int argc, char** argv)
         check (e->presets.rows.size() == 4 && ! japanese.exists() && p.presets.folder.getChildFile ("Preset 4.sdpreset").existsAsFile(), "renaming to a name in use keeps both");
         {
             SpliceDrumPadProcessor other (&p.library);
-            check (other.loadPreset (p.presets.folder.getChildFile ("Preset 4.sdpreset")) == 0 && sameSounds (other.project(), first), "another instance loads it");
+            check (other.loadPreset (p.presets, p.presets.folder.getChildFile ("Preset 4.sdpreset")) == 0 && sameSounds (other.project(), first), "another instance loads it");
             auto gone = first; gone.lanes[1].path = work.getChildFile ("gone.wav").getFullPathName();
             const auto f = p.presets.add ("Gone", gone);
-            check (other.loadPreset (f) == 0 && other.numMissing() == 1, "a preset with a deleted sound still loads");
+            check (other.loadPreset (p.presets, f) == 0 && other.numMissing() == 1, "a preset with a deleted sound still loads");
             const auto before = other.project();
             f.replaceWithText ("<SpliceDrumPad>broken");
-            check (other.loadPreset (f) == -1 && same (other.project(), before), "a broken preset changes nothing");
+            check (other.loadPreset (p.presets, f) == -1 && same (other.project(), before), "a broken preset changes nothing");
         }
         e->presets.refresh();
         e->presets.search.setText ("preset 3", false); e->presets.show();
@@ -587,6 +590,47 @@ int main (int argc, char** argv)
         click (e->grid, { 60.0f, (float) e->grid.row (1).getCentreY() });
         check (e->browser.isVisible() && ! e->presets.isVisible(), "clicking a lane's name shows the sounds");
         e->presets.load (at (p.presets.folder.getChildFile ("Preset 4.sdpreset")));
+        {
+            // ---- pattern presets ----
+            p.patternPresets.folder = work.getChildFile ("pattern presets");
+            p.patternPresets.folder.deleteRecursively();
+            p.edit ([] (Project& q)
+            {
+                q.current = 1; q.swing = 0.4f; q.patterns[1] = {}; q.patterns[1].bars = 4;
+                q.patterns[1].steps[0][0] = { 120, 1 }; q.patterns[1].steps[2][5] = { 60, 3 }; q.patterns[1].steps[6][63] = { 90, 1 }; q.patterns[1].steps[1][20] = { 100, 1 };
+            });
+            const auto a = p.project();
+            e->patternsTab.onClick();
+            e->patternPresets.name.setText ("Fill");
+            e->patternPresets.save();
+            const auto file = p.patternPresets.folder.getChildFile ("Fill.sdpattern");
+            check (e->patternPresets.rows.size() == 1 && file.existsAsFile() && ! file.loadFileAsString().contains (".wav"), "pattern preset saved without sounds: " + e->patternPresets.rows[0].info);
+            p.edit ([] (Project& q)
+            {
+                q.current = 3; q.swing = 0; q.patterns[3] = {}; q.patterns[3].bars = 1; q.patterns[3].steps[4][0] = { 100, 1 };
+                std::swap (q.lanes[0], q.lanes[2]);             // other places, one kind missing
+                q.lanes[1].kind = Kind::tom;
+            });
+            const auto b = p.project();
+            e->patternPresets.load (0);
+            const auto& c = p.project();
+            const auto& s = c.pattern().steps;
+            check (c.current == 3 && c.pattern().bars == 4 && c.swing == 0.4f && s[2][0].vel == 120 && s[0][5] == Step { 60, 3 } && s[6][63].vel == 90 && s[4][0].vel == 0, "pattern preset goes to the lanes of its kinds");
+            const auto snareLane = std::find_if (c.lanes.begin(), c.lanes.end(), [] (const Lane& l) { return l.kind == Kind::snare; });
+            check (snareLane != c.lanes.end() && snareLane->path.isEmpty() && s[(size_t) (snareLane - c.lanes.begin())][20].vel == 100, "a kind without a lane gets an empty one");
+            bool others = c.patterns[1].steps == a.patterns[1].steps, sounds = c.master == b.master;
+            for (size_t i = 0; i < b.lanes.size(); ++i) if (b.lanes[i].path.isNotEmpty()) sounds = sounds && c.lanes[i].path == b.lanes[i].path && c.lanes[i].length == b.lanes[i].length;
+            check (others && sounds, "the sounds and the other patterns stay");
+            for (int i = 0; i < 2; ++i) { p.edit ([i] (Project& q) { q.pattern().bars = i + 1; }); e->patternPresets.save(); }
+            pump (50);
+            shoot (juce::String (argv[2]).replace (".png", "-patterns.png"));
+            p.edit ([] (Project& q) { q.pattern() = {}; });
+            e->patternPresets.save();
+            check (e->patternPresets.rows.size() == 3, "an empty pattern is not saved");
+            while (p.canUndo() && ! same (p.project(), b)) p.undo();
+            check (same (p.project(), b), "undo after loading a pattern");
+            e->showPage (SpliceDrumPadEditor::Page::sounds);
+        }
         ed->setSize (1040, 600); e->selectLane (6);
         p.edit ([] (Project& q) { q.pattern().bars = 4; while (q.lanes.size() < 12) q.lanes.push_back ({}); });
         pump (100);

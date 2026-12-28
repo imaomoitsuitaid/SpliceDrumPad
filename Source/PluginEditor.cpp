@@ -225,12 +225,12 @@ juce::var SpliceDrumPadEditor::Browser::getDragSourceDescription (const juce::Sp
 juce::String SpliceDrumPadEditor::Browser::getTooltipForRow (int row) { auto* s = at (row); return s != nullptr ? s->file.getFullPathName() : juce::String(); }
 
 // ---- presets ----------------------------------------------------------------
-SpliceDrumPadEditor::PresetList::PresetList (SpliceDrumPadEditor& e) : ed (e)
+SpliceDrumPadEditor::PresetList::PresetList (SpliceDrumPadEditor& e, Presets& p) : ed (e), store (p)
 {
     for (juce::Component* c : { (juce::Component*) &name, (juce::Component*) &saveButton, (juce::Component*) &search, (juce::Component*) &count, (juce::Component*) &list }) addAndMakeVisible (c);
     for (auto* t : { &name, (juce::TextEditor*) &search, &renamer }) { t->setFont (font (14.0f)); t->setIndents (8, 5); }
-    name.setTextToShowWhenEmpty ("Name for a new preset", C::dim);
-    name.setTooltip ("Saves all sounds with their settings, not the patterns");
+    name.setTextToShowWhenEmpty (store.patterns ? "Name for this pattern" : "Name for these sounds", C::dim);
+    name.setTooltip (store.patterns ? "Saves the steps of the pattern you see, with its swing, not the sounds" : "Saves all sounds with their settings, not the patterns");
     name.onReturnKey = saveButton.onClick = [this] { save(); };
     name.onEscapeKey = [this] { name.clear(); };
     saveButton.setColour (juce::TextButton::buttonColourId, C::accent.darker (0.45f));
@@ -267,10 +267,11 @@ void SpliceDrumPadEditor::PresetList::paint (juce::Graphics& g)
     if (! all.empty()) return;
     g.setColour (C::dim);
     g.setFont (font (13.0f));
-    g.drawFittedText ("No presets yet.\nType a name and press Save: it keeps the sounds and their settings, not the patterns.", list.getBounds().reduced (16).removeFromTop (90), juce::Justification::centredTop, 4);
+    g.drawFittedText (store.patterns ? "No pattern presets yet.\nType a name and press Save: it keeps the steps of the pattern you see, not the sounds."
+                                      : "No sound presets yet.\nType a name and press Save: it keeps the sounds and their settings, not the patterns.", list.getBounds().reduced (16).removeFromTop (90), juce::Justification::centredTop, 4);
 }
 
-void SpliceDrumPadEditor::PresetList::refresh() { all = ed.proc.presets.list(); show(); }
+void SpliceDrumPadEditor::PresetList::refresh() { all = store.list(); show(); }
 
 void SpliceDrumPadEditor::PresetList::show()
 {
@@ -295,8 +296,9 @@ void SpliceDrumPadEditor::PresetList::select (const juce::File& f)
 
 void SpliceDrumPadEditor::PresetList::save()
 {
-    const auto f = ed.proc.presets.add (name.getText(), ed.proc.project());
-    if (f == juce::File()) { ed.message ("Could not write to " + ed.proc.presets.folder.getFullPathName(), true); return; }
+    if (store.nothingToSave (ed.proc.project())) { ed.message (store.patterns ? "This pattern is empty" : "There are no sounds to save yet", true); return; }
+    const auto f = store.add (name.getText(), ed.proc.project());
+    if (f == juce::File()) { ed.message ("Could not write to " + store.folder.getFullPathName(), true); return; }
     name.clear();
     search.clear();
     current = f;
@@ -308,12 +310,13 @@ void SpliceDrumPadEditor::PresetList::load (int row)
 {
     if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
     const auto p = rows[(size_t) row];
-    const int left = ed.proc.loadPreset (p.file);
+    const int left = ed.proc.loadPreset (store, p.file);
     if (left < 0) { ed.message ("\"" + p.name + "\" cannot be read", true); select (current); return; }
     select (p.file);
-    if (const int n = ed.proc.numMissing(); n > 0) ed.message ("Loaded \"" + p.name + "\", but " + juce::String (n) + (n == 1 ? " sound is" : " sounds are") + " no longer on this computer", true);
-    else if (left > 0) ed.message ("Loaded \"" + p.name + "\", but there was no room for " + juce::String (left) + (left == 1 ? " sound" : " sounds"), true);
-    else ed.message ("Loaded \"" + p.name + "\". The pattern stays.");
+    const juce::String stays = store.patterns ? "\". The sounds stay." : "\". The pattern stays.";
+    if (const int n = ed.proc.numMissing(); n > 0 && ! store.patterns) ed.message ("Loaded \"" + p.name + "\", but " + juce::String (n) + (n == 1 ? " sound is" : " sounds are") + " no longer on this computer", true);
+    else if (left > 0) ed.message ("Loaded \"" + p.name + "\", but there was no room for " + juce::String (left) + (left == 1 ? " lane" : " lanes"), true);
+    else ed.message ("Loaded \"" + p.name + stays);
 }
 
 void SpliceDrumPadEditor::PresetList::step (int delta)
@@ -331,6 +334,21 @@ void SpliceDrumPadEditor::PresetList::paintListBoxItem (int row, juce::Graphics&
     const auto dots = r.removeFromRight (30).toFloat();
     g.setColour (C::dim);
     for (int i = -1; i <= 1; ++i) g.fillEllipse (dots.getCentreX() + i * 5.0f - 1.3f, dots.getCentreY() - 1.3f, 2.6f, 2.6f);
+    const auto& p = rows[(size_t) row];
+    if (! p.kinds.empty())                                      // a small picture of the steps
+    {
+        const auto pic = r.removeFromRight (100).toFloat().reduced (0.0f, 5.0f);
+        r.removeFromRight (8);
+        const float cw = pic.getWidth() / (float) p.pattern.numSteps(), ch = juce::jmin (6.0f, pic.getHeight() / (float) p.kinds.size());
+        const float y0 = pic.getCentreY() - ch * (float) p.kinds.size() * 0.5f;
+        for (size_t l = 0; l < p.kinds.size(); ++l)
+            for (int s = 0; s < p.pattern.numSteps(); ++s)
+            {
+                const int vel = p.pattern.steps[l][(size_t) s].vel;
+                g.setColour (vel > 0 ? kindColour (p.kinds[l]).withMultipliedAlpha (0.45f + 0.55f * (float) vel / 127.0f) : juce::Colours::white.withAlpha (0.05f));
+                g.fillRect (pic.getX() + (float) s * cw, y0 + (float) l * ch, juce::jmax (1.0f, cw - 0.6f), juce::jmax (1.0f, ch - 1.0f));
+            }
+    }
     g.setColour (C::text);
     g.setFont (font (14.0f));
     g.drawText (rows[(size_t) row].name, r.removeFromTop (h / 2 + 2), juce::Justification::bottomLeft, true);
@@ -353,7 +371,7 @@ void SpliceDrumPadEditor::PresetList::menu (int row)
     sure.addItem (3, "Yes, delete it");
     m.addSectionHeader (p.name);
     m.addItem (1, "Rename");
-    m.addItem (2, "Replace with what is loaded now");
+    m.addItem (2, store.patterns ? "Replace with the pattern you see" : "Replace with the sounds loaded now");
     m.addSubMenu ("Delete", sure);
     m.addItem (4, "Show the file");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, p] (int r)
@@ -361,7 +379,8 @@ void SpliceDrumPadEditor::PresetList::menu (int row)
         if (r == 1) { for (int i = 0; i < (int) rows.size(); ++i) if (rows[(size_t) i].file == p.file) startRename (i); }
         else if (r == 2)
         {
-            if (! Presets::write (p.file, ed.proc.project())) { ed.message ("Could not write the file", true); return; }
+            if (store.nothingToSave (ed.proc.project())) { ed.message ("There is nothing to save", true); return; }
+            if (! store.write (p.file, ed.proc.project())) { ed.message ("Could not write the file", true); return; }
             current = p.file;
             refresh();
             ed.message ("Replaced \"" + p.name + "\"");
@@ -395,7 +414,7 @@ void SpliceDrumPadEditor::PresetList::endRename (bool keep)
     const auto text = renamer.getText();
     renamer.setVisible (false);
     if (! keep) return;
-    const auto to = ed.proc.presets.rename (from, text);
+    const auto to = store.rename (from, text);
     if (to == juce::File()) { ed.message ("Could not rename it", true); return; }
     if (current == from) current = to;
     refresh();
@@ -571,7 +590,7 @@ void SpliceDrumPadEditor::Grid::mouseDown (const juce::MouseEvent& e)
             ed.message ("No other sound of this kind to pick from", true);
         else if (ed.proc.playingStep() < 0) ed.proc.previewLane (spot.lane);
     }
-    else { ed.showPresets (false); ed.selectLane (spot.lane); ed.proc.previewLane (spot.lane); }
+    else { ed.showPage (Page::sounds); ed.selectLane (spot.lane); ed.proc.previewLane (spot.lane); }
 }
 
 void SpliceDrumPadEditor::Grid::mouseDrag (const juce::MouseEvent& e)
@@ -859,10 +878,10 @@ void SpliceDrumPadEditor::DragChip::mouseDrag (const juce::MouseEvent& e)
 }
 
 // ---- editor -----------------------------------------------------------------
-SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProcessorEditor (&p), proc (p), browser (*this), presets (*this), grid (*this), detail (*this)
+SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProcessorEditor (&p), proc (p), browser (*this), presets (*this, p.presets), patternPresets (*this, p.patternPresets), grid (*this), detail (*this)
 {
     setLookAndFeel (&look);
-    for (juce::Component* c : { (juce::Component*) &browser, (juce::Component*) &soundsTab, (juce::Component*) &presetsTab, (juce::Component*) &grid, (juce::Component*) &detail, (juce::Component*) &play, (juce::Component*) &undo, (juce::Component*) &redo,
+    for (juce::Component* c : { (juce::Component*) &browser, (juce::Component*) &soundsTab, (juce::Component*) &presetsTab, (juce::Component*) &patternsTab, (juce::Component*) &grid, (juce::Component*) &detail, (juce::Component*) &play, (juce::Component*) &undo, (juce::Component*) &redo,
                                 (juce::Component*) &randomAll, (juce::Component*) &templates, (juce::Component*) &clear, (juce::Component*) &addLane, (juce::Component*) &swing, (juce::Component*) &master,
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
@@ -874,10 +893,13 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
         { if (fc.getResult().isDirectory()) proc.library.setFolder (fc.getResult()); });
     };
     addChildComponent (presets);
-    soundsTab.onClick = [this] { showPresets (false); };
-    presetsTab.onClick = [this] { showPresets (true); };
+    addChildComponent (patternPresets);
+    soundsTab.onClick = [this] { showPage (Page::sounds); };
+    presetsTab.onClick = [this] { showPage (Page::soundPresets); };
+    patternsTab.onClick = [this] { showPage (Page::patternPresets); };
     presetsTab.setTooltip ("Save and load all sounds together");
-    showPresets (false);
+    patternsTab.setTooltip ("Save and load the steps of a pattern");
+    showPage (Page::sounds);
     browser.search.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
 
     play.onClick = [this]
@@ -1051,14 +1073,18 @@ void SpliceDrumPadEditor::refresh()
     grid.repaint();
 }
 
-void SpliceDrumPadEditor::showPresets (bool b)
+void SpliceDrumPadEditor::showPage (Page page)
 {
-    soundsTab.setToggleState (! b, juce::dontSendNotification);
-    presetsTab.setToggleState (b, juce::dontSendNotification);
-    if (b && ! presets.isVisible()) presets.refresh();          // another window may have saved some
-    if (! b && presets.isVisible()) { browser.kind = (int) laneCopy().kind; browser.refresh(); }     // a preset may have changed the lane
-    browser.setVisible (! b);
-    presets.setVisible (b);
+    soundsTab.setToggleState (page == Page::sounds, juce::dontSendNotification);
+    presetsTab.setToggleState (page == Page::soundPresets, juce::dontSendNotification);
+    patternsTab.setToggleState (page == Page::patternPresets, juce::dontSendNotification);
+    auto* before = visiblePresets();
+    auto* next = page == Page::soundPresets ? &presets : page == Page::patternPresets ? &patternPresets : nullptr;
+    if (next != nullptr && next != before) next->refresh();     // another window may have saved some
+    if (next == nullptr && before != nullptr) { browser.kind = (int) laneCopy().kind; browser.refresh(); }     // a preset may have changed the lane
+    browser.setVisible (next == nullptr);
+    presets.setVisible (next == &presets);
+    patternPresets.setVisible (next == &patternPresets);
 }
 
 void SpliceDrumPadEditor::selectLane (int lane, bool showKind)
@@ -1165,8 +1191,8 @@ void SpliceDrumPadEditor::timerCallback()
 bool SpliceDrumPadEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto cmd = juce::ModifierKeys::commandModifier;
-    if (k == juce::KeyPress::downKey) { if (presets.isVisible()) presets.step (1); else browser.step (1); return true; }
-    if (k == juce::KeyPress::upKey) { if (presets.isVisible()) presets.step (-1); else browser.step (-1); return true; }
+    if (k == juce::KeyPress::downKey) { if (auto* l = visiblePresets()) l->step (1); else browser.step (1); return true; }
+    if (k == juce::KeyPress::upKey) { if (auto* l = visiblePresets()) l->step (-1); else browser.step (-1); return true; }
     if (k == juce::KeyPress ('z', cmd, 0)) { proc.undo(); return true; }
     if (k == juce::KeyPress ('y', cmd, 0) || k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0)) { proc.redo(); return true; }
     return false;
@@ -1224,11 +1250,13 @@ void SpliceDrumPadEditor::resized()
     r.removeFromBottom (6);
     auto left = r.removeFromLeft (318);
     auto tabs = left.removeFromTop (26);
-    soundsTab.setBounds (tabs.removeFromLeft (157));
-    presetsTab.setBounds (tabs.withTrimmedLeft (4));
+    soundsTab.setBounds (tabs.removeFromLeft (76)); tabs.removeFromLeft (4);
+    presetsTab.setBounds (tabs.removeFromLeft (115)); tabs.removeFromLeft (4);
+    patternsTab.setBounds (tabs);
     left.removeFromTop (5);
     browser.setBounds (left);
     presets.setBounds (left);
+    patternPresets.setBounds (left);
     r.removeFromLeft (8);
     detail.setBounds (r.removeFromBottom (128));
     r.removeFromBottom (8);

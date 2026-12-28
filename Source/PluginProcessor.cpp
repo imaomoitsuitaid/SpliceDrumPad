@@ -105,12 +105,12 @@ int SpliceDrumPadProcessor::randomise (int lane, bool favouritesOnly, bool dryOn
     return changed;
 }
 
-int SpliceDrumPadProcessor::loadPreset (const juce::File& f)
+int SpliceDrumPadProcessor::loadPreset (const Presets& from, const juce::File& f)
 {
-    Project kit;
-    if (! Presets::read (f, kit)) return -1;
+    Project preset;
+    if (! Presets::read (f, preset)) return -1;
     int left = 0;
-    edit ([&] (Project& p) { left = Presets::apply (p, kit); });
+    edit ([&] (Project& p) { left = from.apply (p, preset); });
     return left;
 }
 

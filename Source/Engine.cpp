@@ -149,6 +149,23 @@ bool Snapshot::audible (int lane) const
     return ! l.mute && (! solo || l.solo);
 }
 
+Snapshot::LoopSpot Snapshot::loopSpot (int lane) const
+{
+    LoopSpot spot;
+    int used = 0;
+    for (int i = 0; i < (int) project.lanes.size(); ++i)
+    {
+        if (! project.lanes[(size_t) i].loop) continue;
+        // one and two bars take the same room, so changing the sound seldom moves the loops above it
+        spot.size = loops[(size_t) i] != nullptr && loops[(size_t) i]->steps > 32 ? 64 : 32;
+        if (used + spot.size > loopNotes) { ++spot.channel; used = 0; }
+        spot.note = firstLoopNote + used;
+        if (i == lane) break;
+        used += spot.size;
+    }
+    return spot;
+}
+
 void collectHits (const Project& p, int step, std::vector<Hit>& out)
 {
     const auto& pat = p.pattern();
@@ -390,6 +407,9 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.length < 0.249);
         }
     };
+    int lastLoopChannel = 1;
+    if (midi != nullptr && ! midi->isEmpty())
+        for (int i = 0; i < (int) p.lanes.size(); ++i) if (p.lanes[(size_t) i].loop) lastLoopChannel = s.loopSpot (i).channel;
     if (midi != nullptr)
         for (const auto meta : *midi)
         {
@@ -402,7 +422,16 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             int sliceLane = -1;
             for (int i = 0; i < (int) p.lanes.size(); ++i)
                 if (p.lanes[(size_t) i].loop && p.loopChannel (i) == m.getChannel()) sliceLane = i;
-            const int note = m.getNoteNumber() - firstNote;
+            int note = m.getNoteNumber() - firstNote;
+            if (sliceLane < 0)
+                for (int i = 0; i < (int) p.lanes.size(); ++i)
+                {
+                    if (! p.lanes[(size_t) i].loop) continue;
+                    // (a keyboard may send on any channel; without loops on it, it means channel 1)
+                    const auto spot = s.loopSpot (i);
+                    const int k = m.getNoteNumber() - spot.note;
+                    if (k >= 0 && k < spot.size && (spot.channel == m.getChannel() || (spot.channel == 1 && m.getChannel() > lastLoopChannel))) { sliceLane = i; note = k; }
+                }
             if (sliceLane >= 0)
             {
                 if (m.isNoteOn() && note >= 0 && s.audible (sliceLane))
@@ -467,22 +496,26 @@ bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sa
     return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 
-bool writeMidi (const juce::File& f, const Project& p)
+bool writeMidi (const juce::File& f, const Snapshot& snap)
 {
+    const auto& p = snap.project;
     constexpr int ticks = 960;
     juce::MidiMessageSequence seq;
     std::vector<Hit> hits;
-    bool solo = false;
-    for (auto& l : p.lanes) solo = solo || l.solo;
     const double end = p.pattern().numSteps() * 0.25;
     for (int s = 0; s < p.pattern().numSteps(); ++s) collectHits (p, s, hits);
     for (auto& h : hits)
     {
-        const auto& l = p.lanes[(size_t) h.lane];
-        if (l.mute || (solo && ! l.solo)) continue;
-        const int channel = h.slice < 0 ? 1 : p.loopChannel (h.lane);
-        if (channel == 0) continue;
-        const int note = firstNote + (h.slice < 0 ? h.lane : h.slice);
+        if (! snap.audible (h.lane)) continue;
+        int channel = 1, note = firstNote + h.lane;
+        if (h.slice >= 0)
+        {
+            const auto& loop = snap.loops[(size_t) h.lane];
+            if (loop == nullptr) continue;
+            const auto spot = snap.loopSpot (h.lane);
+            channel = spot.channel;
+            note = spot.note + h.slice % loop->steps;
+        }
         const double on = std::round (h.ppq * ticks), off = std::round (juce::jmin (end, h.ppq + h.length) * ticks) - 1.0;
         seq.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) h.vel), on);
         seq.addEvent (juce::MidiMessage::noteOff (channel, note), juce::jmax (on + 1.0, off));

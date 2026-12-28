@@ -19,7 +19,9 @@ inline const char* kindName (Kind k)
 }
 
 constexpr int maxLanes = 12, numPatterns = 8, maxSteps = 64, firstNote = 36;
-// Slices of the n-th loop lane travel over MIDI as notes 36.. on channel 11 + n.
+// Over MIDI the 16ths of a loop are notes from C4 (60) up, above the drums; see Snapshot::loopSpot().
+constexpr int firstLoopNote = 60, loopNotes = 64;
+// Up to v1.2.1 the n-th loop lane used notes 36.. on channel 11 + n. Items made then must go on playing.
 constexpr int firstLoopChannel = 11, maxLoopChannels = 6;
 
 struct Step
@@ -62,7 +64,7 @@ struct Project
     juce::ValueTree toTree() const;
     static Project fromTree (const juce::ValueTree&);
 
-    // MIDI channel for the slices of a loop lane, 0 if there are too many loops
+    // Channel of a loop lane in MIDI made by v1.2.1 or older, 0 if there are too many loops
     int loopChannel (int lane) const
     {
         int n = 0;

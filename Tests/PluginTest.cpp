@@ -271,11 +271,59 @@ int main (int argc, char** argv)
         const double secs = 32 * 15.0 / bpm;
         const auto direct = play (p, sr, bpm, 0, secs);
         const auto mid = work.getChildFile ("t.mid");
-        check (writeMidi (mid, p.project()), "MIDI file written");
+        check (writeMidi (mid, *p.getSnapshot()), "MIDI file written");
         juce::MidiFile mf; juce::FileInputStream is (mid); mf.readFrom (is);
         const auto* track = mf.getTrack (0);
         check (std::abs (track->getEndTime() - 32 * 240) < 1.5, "MIDI item is exactly 2 bars");
+        auto notesOf = [] (const juce::MidiMessageSequence& t, bool loops, int& channels)
+        {
+            juce::Range<int> r; channels = 0; bool any = false;
+            for (auto* e : t) if (e->message.isNoteOn() && (e->message.getNoteNumber() >= firstLoopNote) == loops)
+            {
+                const int n = e->message.getNoteNumber();
+                r = any ? r.getUnionWith (n) : juce::Range<int> (n, n); any = true;
+                channels |= 1 << e->message.getChannel();
+            }
+            return r;
+        };
+        int drumChannels = 0, loopChannels = 0;
+        const auto drums = notesOf (*track, false, drumChannels), high = notesOf (*track, true, loopChannels);
+        check (drums == juce::Range<int> (36, 37) && high == juce::Range<int> (60, 91) && drumChannels == 2 && loopChannels == 2, "MIDI: drums on notes 36-37, the loop above them on 60-91, all on channel 1");
         p.edit ([] (Project& q) { q.followHost = false; });
+        {
+            // the same item as v1.2.1 made it
+            juce::MidiMessageSequence old;
+            for (auto* e : *track)
+            {
+                auto m = e->message;
+                if (m.isNoteOnOrOff() && m.getNoteNumber() >= firstLoopNote) { m.setNoteNumber (m.getNoteNumber() - firstLoopNote + 36); m.setChannel (11); }
+                old.addEvent (m);
+            }
+            check (difference (play (p, sr, bpm, 0, secs, &old), play (p, sr, bpm, 0, secs, track)) < 1.0e-6f, "MIDI items of older versions sound the same");
+            // a keyboard on another channel
+            juce::MidiMessageSequence ch9;
+            for (auto* e : *track) { auto m = e->message; if (m.isNoteOnOrOff()) m.setChannel (9); ch9.addEvent (m); }
+            check (difference (play (p, sr, bpm, 0, secs, &ch9), play (p, sr, bpm, 0, secs, track)) < 1.0e-6f, "any other channel plays the same");
+        }
+        {
+            // several loops next to each other, played back over MIDI
+            SpliceDrumPadProcessor q (&lib);
+            q.setTempo (bpm); q.prepareToPlay (sr, 1024);
+            for (int l : { 5, 6, 7 }) q.setLaneSample (l, info (loop));
+            q.edit ([] (Project& x) { x.pattern().bars = 4; x.lanes[5].pan = -1; x.lanes[6].pan = 1; for (int l : { 5, 6, 7 }) x.pattern().steps[(size_t) l].fill ({}); for (int s : { 0, 6, 40 }) x.pattern().steps[5][(size_t) s] = { 100, 1 }; for (int s : { 10, 63 }) x.pattern().steps[6][(size_t) s] = { 100, 1 }; x.pattern().steps[7][16] = { 100, 1 }; });
+            const auto s = q.getSnapshot();
+            check (s->loopSpot (5).note == 60 && s->loopSpot (6).note == 92 && s->loopSpot (6).channel == 1 && s->loopSpot (7).note == 60 && s->loopSpot (7).channel == 2, "a second loop goes above the first, a third one no longer fits and takes channel 2");
+            const double four = 64 * 15.0 / bpm;
+            const auto want = play (q, sr, bpm, 0, four);
+            const auto m3 = work.getChildFile ("t3.mid");
+            writeMidi (m3, *s);
+            juce::MidiFile f3; juce::FileInputStream i3 (m3); f3.readFrom (i3);
+            q.edit ([] (Project& x) { x.followHost = false; });
+            const auto got = play (q, sr, bpm, 0, four, f3.getTrack (0));
+            float off = 0;
+            for (int c = 0; c < 2; ++c) for (int i = 0; i + 480 < want.getNumSamples(); i += 480) off = juce::jmax (off, std::abs (want.getRMSLevel (c, i, 480) - got.getRMSLevel (c, i, 480)));
+            check (off < 0.05f && got.getMagnitude (0, got.getNumSamples()) > 0.1f, "three loops over MIDI sound like the pattern (level differs by at most " + juce::String (off, 3) + ")");
+        }
         const auto viaMidi = play (p, sr, bpm, 0, secs, track);
         // rounding to MIDI ticks moves a hit by a few samples, so compare the energy per 10 ms
         float worst = 0;

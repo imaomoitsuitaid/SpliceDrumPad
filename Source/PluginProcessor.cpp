@@ -324,7 +324,7 @@ juce::String SpliceDrumPadProcessor::exportName (const juce::String& what) const
 juce::File SpliceDrumPadProcessor::exportMidi()
 {
     const auto f = exportFolder().getChildFile (exportName ({}) + ".mid");
-    return writeMidi (f, proj) ? f : juce::File();
+    return writeMidi (f, *current) ? f : juce::File();
 }
 
 juce::File SpliceDrumPadProcessor::exportWav()

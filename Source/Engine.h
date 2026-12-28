@@ -31,6 +31,10 @@ struct Snapshot
     std::array<SamplePtr, maxLanes> samples;
     std::array<LoopPtr, maxLanes> loops;
     bool audible (int lane) const;
+    // Where the 16ths of a loop lane are in MIDI: 'size' notes from 'note' up. Loops share channel 1 with the drums; only
+    // those that no longer fit below the top of the keyboard go to channel 2 and so on.
+    struct LoopSpot { int channel = 1, note = firstLoopNote, size = 32; };
+    LoopSpot loopSpot (int lane) const;
 };
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
@@ -81,4 +85,4 @@ private:
 
 bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
-bool writeMidi (const juce::File&, const Project&);
+bool writeMidi (const juce::File&, const Snapshot&);

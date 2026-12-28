@@ -4,13 +4,41 @@ static const char* const extension = ".sdpreset";
 
 static juce::String describe (const Project& p)
 {
-    juce::String used;
-    for (int i = 0; i < numPatterns; ++i)
-        for (auto& lane : p.patterns[(size_t) i].steps)
-            if (std::any_of (lane.begin(), lane.end(), [] (const Step& s) { return s.vel > 0; })) { used << (char) ('A' + i); break; }
-    const auto sounds = std::count_if (p.lanes.begin(), p.lanes.end(), [] (const Lane& l) { return l.path.isNotEmpty(); });
-    return (used.isEmpty() ? juce::String ("No steps") : (used.length() == 1 ? "Pattern " : "Patterns ") + used)
-         + ",  " + juce::String (sounds) + (sounds == 1 ? " sound,  " : " sounds,  ") + juce::String (juce::roundToInt (p.bpm)) + " BPM";
+    juce::StringArray kinds;
+    int sounds = 0;
+    for (auto& l : p.lanes) if (l.path.isNotEmpty()) { ++sounds; kinds.addIfNotAlreadyThere (kindName (l.kind)); }
+    return juce::String (sounds) + (sounds == 1 ? " sound" : " sounds") + (sounds > 0 ? ":  " + kinds.joinIntoString (", ") : juce::String());
+}
+
+int Presets::apply (Project& p, const Project& kit)
+{
+    std::vector<const Lane*> rest;
+    for (auto& l : kit.lanes) if (l.path.isNotEmpty()) rest.push_back (&l);
+
+    auto hasSteps = [&p] (size_t lane)
+    {
+        for (auto& pat : p.patterns) for (auto& s : pat.steps[lane]) if (s.vel > 0) return true;
+        return false;
+    };
+    // The steps, and MIDI items in the DAW, belong to a place in the list. So the lanes stay where they are and get the
+    // preset's sound of their kind.
+    std::vector<size_t> open;
+    for (size_t i = 0; i < p.lanes.size(); ++i)
+    {
+        auto& l = p.lanes[i];
+        const auto it = std::find_if (rest.begin(), rest.end(), [&l] (const Lane* k) { return k->kind == l.kind && k->loop == l.loop; });
+        if (it != rest.end()) { l = **it; rest.erase (it); }
+        else if (! hasSteps (i)) open.push_back (i);            // (a lane with steps keeps its sound, or part of the pattern would fall silent)
+    }
+    for (auto i : open)
+    {
+        if (rest.empty()) { p.lanes[i].path.clear(); continue; }
+        p.lanes[i] = *rest.front();
+        rest.erase (rest.begin());
+    }
+    while (! rest.empty() && p.lanes.size() < (size_t) maxLanes) { p.lanes.push_back (*rest.front()); rest.erase (rest.begin()); }
+    p.master = kit.master;
+    return (int) rest.size();
 }
 
 std::vector<Preset> Presets::list() const
@@ -41,7 +69,10 @@ juce::File Presets::freeFile (const juce::String& name) const
 
 bool Presets::write (const juce::File& f, const Project& p)
 {
-    const auto xml = p.toTree().createXml();
+    auto t = p.toTree();
+    for (int i = t.getNumChildren(); --i >= 0;) if (t.getChild (i).hasType ("Pattern")) t.removeChild (i, nullptr);
+    for (auto* what : { "current", "swing", "bpm", "followHost" }) t.removeProperty (what, nullptr);
+    const auto xml = t.createXml();
     return xml != nullptr && f.getParentDirectory().createDirectory().wasOk() && xml->writeTo (f);
 }
 

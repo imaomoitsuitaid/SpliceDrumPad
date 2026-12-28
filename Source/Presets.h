@@ -2,7 +2,7 @@
 #include "Model.h"
 
 // ============================================================================
-//  Presets: the whole kit (sounds and their settings) with its patterns A-H, one file each in
+//  Presets: the kit (sounds, their settings, volume) without the patterns, one file each in
 //  Documents/Splice Drum Pad/Presets. They hold the paths of the samples, not the samples.
 // ============================================================================
 struct Preset
@@ -20,7 +20,9 @@ struct Presets
     juce::File add (const juce::String& name, const Project&) const;
     juce::File rename (const juce::File&, const juce::String& name) const;
     static bool write (const juce::File&, const Project&);
-    static bool read (const juce::File&, Project&);
+    static bool read (const juce::File&, Project&);           // presets of v1.2.0 - 1.2.2 also hold patterns
+    // Gives p the sounds of the kit and leaves its patterns alone. Returns how many sounds found no room.
+    static int apply (Project& p, const Project& kit);
 
 private:
     juce::File freeFile (const juce::String& name) const;

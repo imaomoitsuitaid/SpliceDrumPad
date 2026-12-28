@@ -515,6 +515,10 @@ int main (int argc, char** argv)
         p.presets.folder = work.getChildFile ("presets");
         p.presets.folder.deleteRecursively();
         auto same = [] (Project a, Project b) { a.bpm = b.bpm; a.followHost = b.followHost; return a.toTree().isEquivalentTo (b.toTree()); };
+        auto sameSteps = [] (const Project& a, const Project& b) { for (size_t i = 0; i < (size_t) numPatterns; ++i) if (a.patterns[i].bars != b.patterns[i].bars || a.patterns[i].steps != b.patterns[i].steps) return false; return a.swing == b.swing && a.current == b.current; };
+        auto sameSounds = [] (Project a, Project b) { b.patterns = a.patterns; b.swing = a.swing; b.current = a.current; b.bpm = a.bpm; b.followHost = a.followHost;
+                                                      for (auto* q : { &a, &b }) for (auto& l : q->lanes) if (l.path.isEmpty()) l = {};
+                                                      return a.toTree().isEquivalentTo (b.toTree()); };
         p.edit ([] (Project& q) { q.patterns[1].steps[0][3] = { 90, 2 }; q.lanes[1].length = 0.4f; q.lanes[2].pitch = -3.0f; q.swing = 0.3f; });
         const auto first = p.project();
         e->presetsTab.onClick();
@@ -530,7 +534,32 @@ int main (int argc, char** argv)
         const auto japanese = p.presets.folder.findChildFiles (juce::File::findFiles, false, utf8.substring (0, 2) + "*")[0];
         p.setTempo (140.0);
         e->presets.load (at (japanese));
-        check (same (p.project(), first) && ! p.project().followHost && p.currentBpm() == 140.0, "preset brings back sounds, settings and patterns, not the tempo");
+        check (sameSounds (p.project(), first) && sameSteps (p.project(), second) && ! p.project().followHost && p.currentBpm() == 140.0, "preset brings back sounds and settings, the pattern stays");
+        check (! japanese.loadFileAsString().contains ("<Pattern"), "no pattern in the file");
+        {
+            // a preset with other kinds in another order, over a pattern
+            auto lane = [&] (Kind k, const juce::File& f, bool isLoop = false) { Lane l; l.kind = k; l.path = f.getFullPathName(); l.loop = isLoop; return l; };
+            Project now, kit;
+            now.lanes = { lane (Kind::kick, kick), lane (Kind::clap, snare), lane (Kind::hat, kick), lane (Kind::fx, kick) };
+            now.patterns[0].steps[0][0] = now.patterns[2].steps[1][4] = { 100, 1 };
+            kit.lanes = { lane (Kind::hat, snare), lane (Kind::topLoop, loop, true), lane (Kind::tom, snare), lane (Kind::kick, snare) };
+            kit.patterns[0].steps[0].fill ({ 100, 1 });
+            auto got = now;
+            const int left = Presets::apply (got, kit);
+            check (left == 0 && sameSteps (got, now) && got.lanes.size() == 5 && got.lanes[0].kind == Kind::kick && got.lanes[0].path == snare.getFullPathName()
+                   && got.lanes[1].kind == Kind::clap && got.lanes[1].path == snare.getFullPathName() && got.lanes[2].kind == Kind::hat && got.lanes[2].path == snare.getFullPathName()
+                   && got.lanes[3].kind == Kind::topLoop && got.lanes[4].kind == Kind::tom, "sounds go to the lane of their kind, a lane with steps is never lost");
+            while (got.lanes.size() < (size_t) maxLanes) { got.patterns[0].steps[got.lanes.size()][0] = { 100, 1 }; got.lanes.push_back (lane (Kind::perc, kick)); }
+            Project more; more.lanes = { lane (Kind::fill, snare), lane (Kind::other, snare), lane (Kind::fx, snare), lane (Kind::fx, kick) };
+            check (Presets::apply (got, more) == 1 && got.lanes.size() == (size_t) maxLanes, "sounds without room are counted");
+            // a preset as v1.2.2 wrote it
+            const auto f = p.presets.folder.getChildFile ("old.sdpreset");
+            first.toTree().createXml()->writeTo (f);
+            const auto was = p.project();
+            check (p.loadPreset (f) == 0 && sameSteps (p.project(), was) && sameSounds (p.project(), first), "an older preset leaves the pattern alone as well");
+            p.undo();
+            f.deleteFile();
+        }
         check (p.numMissing() == 0 && p.getSnapshot()->samples[1] != nullptr, "its sounds are there");
         shoot (juce::String (argv[2]).replace (".png", "-presets.png"));
         p.undo();
@@ -541,13 +570,13 @@ int main (int argc, char** argv)
         check (e->presets.rows.size() == 4 && ! japanese.exists() && p.presets.folder.getChildFile ("Preset 4.sdpreset").existsAsFile(), "renaming to a name in use keeps both");
         {
             SpliceDrumPadProcessor other (&p.library);
-            check (other.loadPreset (p.presets.folder.getChildFile ("Preset 4.sdpreset")) && same (other.project(), first), "another instance loads it");
+            check (other.loadPreset (p.presets.folder.getChildFile ("Preset 4.sdpreset")) == 0 && sameSounds (other.project(), first), "another instance loads it");
             auto gone = first; gone.lanes[1].path = work.getChildFile ("gone.wav").getFullPathName();
             const auto f = p.presets.add ("Gone", gone);
-            check (other.loadPreset (f) && other.numMissing() == 1, "a preset with a deleted sound still loads");
+            check (other.loadPreset (f) == 0 && other.numMissing() == 1, "a preset with a deleted sound still loads");
             const auto before = other.project();
             f.replaceWithText ("<SpliceDrumPad>broken");
-            check (! other.loadPreset (f) && same (other.project(), before), "a broken preset changes nothing");
+            check (other.loadPreset (f) == -1 && same (other.project(), before), "a broken preset changes nothing");
         }
         e->presets.refresh();
         e->presets.search.setText ("preset 3", false); e->presets.show();

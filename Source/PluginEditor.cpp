@@ -230,7 +230,7 @@ SpliceDrumPadEditor::PresetList::PresetList (SpliceDrumPadEditor& e) : ed (e)
     for (juce::Component* c : { (juce::Component*) &name, (juce::Component*) &saveButton, (juce::Component*) &search, (juce::Component*) &count, (juce::Component*) &list }) addAndMakeVisible (c);
     for (auto* t : { &name, (juce::TextEditor*) &search, &renamer }) { t->setFont (font (14.0f)); t->setIndents (8, 5); }
     name.setTextToShowWhenEmpty ("Name for a new preset", C::dim);
-    name.setTooltip ("Saves all sounds with their settings and the patterns A-H");
+    name.setTooltip ("Saves all sounds with their settings, not the patterns");
     name.onReturnKey = saveButton.onClick = [this] { save(); };
     name.onEscapeKey = [this] { name.clear(); };
     saveButton.setColour (juce::TextButton::buttonColourId, C::accent.darker (0.45f));
@@ -267,7 +267,7 @@ void SpliceDrumPadEditor::PresetList::paint (juce::Graphics& g)
     if (! all.empty()) return;
     g.setColour (C::dim);
     g.setFont (font (13.0f));
-    g.drawFittedText ("No presets yet.\nType a name and press Save: it keeps the sounds, their settings and all patterns.", list.getBounds().reduced (16).removeFromTop (90), juce::Justification::centredTop, 4);
+    g.drawFittedText ("No presets yet.\nType a name and press Save: it keeps the sounds and their settings, not the patterns.", list.getBounds().reduced (16).removeFromTop (90), juce::Justification::centredTop, 4);
 }
 
 void SpliceDrumPadEditor::PresetList::refresh() { all = ed.proc.presets.list(); show(); }
@@ -308,10 +308,12 @@ void SpliceDrumPadEditor::PresetList::load (int row)
 {
     if (! juce::isPositiveAndBelow (row, (int) rows.size())) return;
     const auto p = rows[(size_t) row];
-    if (! ed.proc.loadPreset (p.file)) { ed.message ("\"" + p.name + "\" cannot be read", true); select (current); return; }
+    const int left = ed.proc.loadPreset (p.file);
+    if (left < 0) { ed.message ("\"" + p.name + "\" cannot be read", true); select (current); return; }
     select (p.file);
     if (const int n = ed.proc.numMissing(); n > 0) ed.message ("Loaded \"" + p.name + "\", but " + juce::String (n) + (n == 1 ? " sound is" : " sounds are") + " no longer on this computer", true);
-    else ed.message ("Loaded \"" + p.name + "\". Undo brings back what was there.");
+    else if (left > 0) ed.message ("Loaded \"" + p.name + "\", but there was no room for " + juce::String (left) + (left == 1 ? " sound" : " sounds"), true);
+    else ed.message ("Loaded \"" + p.name + "\". The pattern stays.");
 }
 
 void SpliceDrumPadEditor::PresetList::step (int delta)
@@ -874,7 +876,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     addChildComponent (presets);
     soundsTab.onClick = [this] { showPresets (false); };
     presetsTab.onClick = [this] { showPresets (true); };
-    presetsTab.setTooltip ("Save and load all sounds together with the patterns");
+    presetsTab.setTooltip ("Save and load all sounds together");
     showPresets (false);
     browser.search.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
 

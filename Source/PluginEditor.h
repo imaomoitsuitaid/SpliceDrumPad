@@ -77,7 +77,7 @@ public:
         void returnKeyPressed (int) override { step (0); }
     };
 
-    // The other page of the left side: save and load everything at once
+    // The other page of the left side: save and load all sounds at once
     struct PresetList : public juce::Component, private juce::ListBoxModel
     {
         explicit PresetList (SpliceDrumPadEditor&);
@@ -106,7 +106,7 @@ public:
         void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
         void listBoxItemClicked (int, const juce::MouseEvent&) override;
         void listWasScrolled() override { endRename (true); }
-        juce::String getTooltipForRow (int) override { return "Click: load the sounds and patterns.  Right-click: more"; }
+        juce::String getTooltipForRow (int) override { return "Click: load these sounds, the pattern stays.  Right-click: more"; }
         void returnKeyPressed (int row) override { load (row); }
     };
 

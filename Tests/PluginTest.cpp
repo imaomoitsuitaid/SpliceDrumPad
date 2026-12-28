@@ -623,6 +623,7 @@ int main (int argc, char** argv)
             check (others && sounds, "the sounds and the other patterns stay");
             for (int i = 0; i < 2; ++i) { p.edit ([i] (Project& q) { q.pattern().bars = i + 1; }); e->patternPresets.save(); }
             pump (50);
+            check (e->patternPresets.name.isEmpty(), "the name field is empty after saving");
             shoot (juce::String (argv[2]).replace (".png", "-patterns.png"));
             p.edit ([] (Project& q) { q.pattern() = {}; });
             e->patternPresets.save();

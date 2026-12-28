@@ -87,7 +87,7 @@ SpliceDrumPadEditor::Browser::Browser (SpliceDrumPadEditor& e) : ed (e)
     search.setFont (font (14.0f));
     search.setIndents (8, 5);
     search.onTextChange = [this] { refresh(); };
-    search.onEscapeKey = [this] { search.clear(); refresh(); };
+    search.onEscapeKey = [this] { search.setText ({}, false); refresh(); };
     for (int k = -1; k < numKinds; ++k)
     {
         auto* b = kinds.add (new juce::TextButton (k < 0 ? "All" : kindName ((Kind) k)));
@@ -232,12 +232,12 @@ SpliceDrumPadEditor::PresetList::PresetList (SpliceDrumPadEditor& e, Presets& p)
     name.setTextToShowWhenEmpty (store.patterns ? "Name for this pattern" : "Name for these sounds", C::dim);
     name.setTooltip (store.patterns ? "Saves the steps of the pattern you see, with its swing, not the sounds" : "Saves all sounds with their settings, not the patterns");
     name.onReturnKey = saveButton.onClick = [this] { save(); };
-    name.onEscapeKey = [this] { name.clear(); };
+    name.onEscapeKey = [this] { name.setText ({}, false); };
     saveButton.setColour (juce::TextButton::buttonColourId, C::accent.darker (0.45f));
     saveButton.setTooltip (name.getTooltip());
     search.setTextToShowWhenEmpty ("Search  (Up / Down to step through)", C::dim);
     search.onTextChange = [this] { show(); };
-    search.onEscapeKey = [this] { search.clear(); show(); };
+    search.onEscapeKey = [this] { search.setText ({}, false); show(); };
     search.onKey = [this] (const juce::KeyPress& k) { return ed.keyPressed (k); };
     count.setJustificationType (juce::Justification::centredRight);
     count.setFont (font (12.0f));
@@ -299,8 +299,8 @@ void SpliceDrumPadEditor::PresetList::save()
     if (store.nothingToSave (ed.proc.project())) { ed.message (store.patterns ? "This pattern is empty" : "There are no sounds to save yet", true); return; }
     const auto f = store.add (name.getText(), ed.proc.project());
     if (f == juce::File()) { ed.message ("Could not write to " + store.folder.getFullPathName(), true); return; }
-    name.clear();
-    search.clear();
+    name.setText ({}, false);
+    search.setText ({}, false);
     current = f;
     refresh();
     ed.message ("Saved \"" + f.getFileNameWithoutExtension() + "\"");

@@ -33,15 +33,27 @@ local function tracks()
       local take = r.GetActiveTake(item)
       local at, len = r.GetMediaItemInfo_Value(item, "D_POSITION"), r.GetMediaItemInfo_Value(item, "D_LENGTH")
       first = first or at
-      local buf = r.new_array(200) buf.clear()
-      r.GetMediaItemTake_Peaks(take, 1000, at, 2, 50, 0, buf)
-      local peak = 0 for k = 1, 200 do peak = math.max(peak, math.abs(buf[k])) end
-      line[#line+1] = string.format("%.3f+%.3f@%.3f v%.2f%s", at - first, len, r.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), r.GetMediaItemInfo_Value(item, "D_VOL"), peak > 0.05 and "" or " SILENT")
+      line[#line+1] = string.format("%.3f+%.3f@%.3f v%.2f", at - first, len, r.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), r.GetMediaItemInfo_Value(item, "D_VOL"))
     end
     out[#out+1] = { name = name, first = first, items = line, text = name .. ": " .. table.concat(line, ", ") }
     say("       " .. t + 1 .. " " .. out[#out].text .. "   first " .. tostring(first))
   end
   return out
+end
+
+-- plays and returns the loudest peak of every track
+local function heard(from, sec)
+  local loud = {}
+  r.SetEditCurPos(from, false, false) r.OnPlayButton()
+  local e = r.time_precise() + sec
+  while r.time_precise() < e do
+    for t = 1, r.CountTracks(0) do loud[t] = math.max(loud[t] or 0, r.Track_GetPeakInfo(r.GetTrack(0, t - 1), 0)) end
+    coroutine.yield()
+  end
+  r.OnStopButton() wait(0.3)
+  local line = {} for t, v in ipairs(loud) do line[t] = string.format("%.2f", v) end
+  say("       heard: " .. table.concat(line, " "))
+  return loud
 end
 
 local function go()
@@ -67,8 +79,9 @@ local function go()
     check(math.abs(t[3].first - t[2].first - 0.5) < 0.0005 and math.abs(t[4].first - t[2].first) < 0.0005, "all tracks start together")
     local grid = r.SnapToGrid(0, t[2].first)
     check(t[2].first > 0.1 and math.abs(grid - t[2].first) < 0.0005, "at the mouse, on the grid: " .. string.format("%.3f", t[2].first))
-    local silent = false for i = 2, 4 do silent = silent or t[i].text:find("SILENT") ~= nil end
-    check(not silent, "every item makes a sound")
+    local loud = heard(t[2].first, 2.2)
+    check(loud[2] > 0.1 and loud[3] > 0.1 and loud[4] > 0.1, "the new tracks sound")
+    check(heard(t[2].first, 0.35)[1] < 0.001, "the plug-in is quiet meanwhile, so nothing sounds twice")      -- before its fill, which stays on, at the last beat
   end
   if #t > 1 then r.Main_OnCommand(40029, 0) wait(0.5) end
   check(r.CountTracks(0) == 1, "one undo takes it all back")

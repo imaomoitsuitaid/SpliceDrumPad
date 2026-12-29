@@ -22,7 +22,7 @@ def answer():               # REAPER's own questions on a fresh install
     wanted = ["&Yes"], ["Still Evaluating", "OK", "&OK", "Close", "Cancel", "&No"]
     for h, title, cls in windows():
         if cls != "#32770": continue
-        if title.startswith("About REAPER"): u.PostMessageW(h, 0x0010, 0, 0); continue
+        if title.startswith("About REAPER"): u.ShowWindow(h, 0); continue        # its countdown stands still, so it is hidden
         buttons = [c for c in windows(h) if c[2] == "Button"]
         for name in wanted[0 if "Portable" in title else 1]:
             hit = [b for b in buttons if b[1] == name]
@@ -89,12 +89,16 @@ def drag(n):
     if n == 2:
         press(r.left + 475, r.top + 103); release()
         shot("fillpage.png")
-    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * .45)
+    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * (.45 if n == 1 else .25))        # below the tracks, then on the track of the plug-in
     press(x, y)
     for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)
     shot(f"over{n}.png")
     release(); time.sleep(1.5)
     shot(f"dropped{n}.png")
+    for h, title, _ in windows():      # what the plug-in says about it, at its lower edge
+        if "Splice Drum Pad" in title and [c for c in windows(h) if c[2].startswith("JUCE")]:
+            o = wintypes.RECT(); u.GetWindowRect(h, ctypes.byref(o))
+            u.SetWindowPos(h, 0, o.left, H - 60 - (o.bottom - o.top), 0, 0, 0x0001 | 0x0004); time.sleep(.5); shot(f"said{n}.png")
 
 done = set()
 for i in range(150):
@@ -102,7 +106,7 @@ for i in range(150):
     answer()
     if i in (6, 20): describe(); shot(f"start{i}.png")
     for n in (1, 2):
-        if (work / f"drag{n}").exists() and n not in done:
+        if (work / f"drag{n}").exists() and n not in done and not any(t.startswith("About REAPER") for _, t, _ in windows()):
             done.add(n); drag(n); (work / f"dropped{n}").touch()
     if (work / "done").exists() or p.poll() is not None: break
 print("REAPER still running:", p.poll() is None)

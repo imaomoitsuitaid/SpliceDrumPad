@@ -5,9 +5,16 @@ local function say(s) log:write(s .. "\n") log:flush() end
 local bad = 0
 local function check(c, s) say((c and "[OK]   " or "[FAIL] ") .. s) if not c then bad = bad + 1 end end
 local function exists(p) local f = io.open(p) if f then f:close() end return f ~= nil end
-local function wait(sec) local e = r.time_precise() + sec while r.time_precise() < e do coroutine.yield() end end
+local last
+local function look()                -- what REAPER sees under the mouse, whenever it changes
+  local x, y = r.GetMousePosition()
+  local under, what = r.GetThingFromPoint(x, y)
+  local now = "'" .. tostring(what) .. "' " .. tostring(under)
+  if now ~= last then say("       mouse " .. x .. "," .. y .. ": " .. now) last = now end
+end
+local function wait(sec) local e = r.time_precise() + sec while r.time_precise() < e do look() coroutine.yield() end end
 local function signal(name) io.open(dir .. "/" .. name, "w"):close() end
-local function waitFor(name) local e = r.time_precise() + 40 while not exists(dir .. "/" .. name) and r.time_precise() < e do coroutine.yield() end wait(1.5) end
+local function waitFor(name) local e = r.time_precise() + 40 while not exists(dir .. "/" .. name) and r.time_precise() < e do look() coroutine.yield() end wait(1.5) end
 
 local b = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 local function enc(s)
@@ -65,7 +72,7 @@ local function go()
     local silent = false for i = 2, 4 do silent = silent or t[i].text:find("SILENT") ~= nil end
     check(not silent, "every item makes a sound")
   end
-  r.Main_OnCommand(40029, 0) wait(0.5)
+  if #t > 1 then r.Main_OnCommand(40029, 0) wait(0.5) end
   check(r.CountTracks(0) == 1, "one undo takes it all back")
   say("       editor still open after the undo: " .. tostring(r.TrackFX_GetOpen(r.GetTrack(0, 0), 0)))
   r.TrackFX_Show(r.GetTrack(0, 0), 0, 3) wait(2)

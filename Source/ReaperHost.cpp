@@ -2,6 +2,13 @@
 #include <cstring>
 
 #if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
  #define SDP_CALL __stdcall
 #else
  #define SDP_CALL
@@ -33,6 +40,7 @@ namespace
 
 struct ReaperHost::Functions
 {
+    void*  (*GetMainHwnd)();
     void   (*GetMousePosition) (int*, int*);
     void*  (*GetThingFromPoint) (int, int, char*, int);
     void   (*GetSet_ArrangeView2) (void*, bool, int, int, double*, double*);
@@ -74,7 +82,7 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     f = std::make_shared<Functions>();
     bool all = true;
     #define SDP_GET(name) all = (*(void**) &f->name = reaper->getReaperApi (#name)) != nullptr && all;
-    SDP_GET (GetMousePosition) SDP_GET (GetThingFromPoint) SDP_GET (GetSet_ArrangeView2) SDP_GET (SnapToGrid) SDP_GET (GetToggleCommandState)
+    SDP_GET (GetMainHwnd) SDP_GET (GetMousePosition) SDP_GET (GetThingFromPoint) SDP_GET (GetSet_ArrangeView2) SDP_GET (SnapToGrid) SDP_GET (GetToggleCommandState)
     SDP_GET (GetCursorPosition) SDP_GET (CountTracks) SDP_GET (InsertTrackAtIndex) SDP_GET (GetTrack) SDP_GET (GetMediaTrackInfo_Value)
     SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (ColorToNative) SDP_GET (AddMediaItemToTrack)
     SDP_GET (SetMediaItemInfo_Value) SDP_GET (AddTakeToMediaItem) SDP_GET (PCM_Source_CreateFromFile) SDP_GET (SetMediaItemTake_Source)
@@ -86,6 +94,18 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     ready = all;
 }
 
+// REAPER has no name for the free space below the last track, so the window under the mouse is compared with its track view
+static bool isTrackView (void* main, int x, int y)
+{
+   #if JUCE_WINDOWS
+    auto* view = GetDlgItem ((HWND) main, 1000);
+    return view != nullptr && WindowFromPoint (POINT { x, y }) == view;
+   #else
+    juce::ignoreUnused (main, x, y);
+    return false;
+   #endif
+}
+
 ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, const juce::String& undoName)
 {
     if (! ready) return Result::failed;
@@ -95,7 +115,7 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
     auto* under = f->GetThingFromPoint (x, y, what, (int) sizeof (what));
     const juce::String thing (what);
     double at = 0.0, end = 0.0;
-    if (thing.startsWith ("arrange"))
+    if (thing.startsWith ("arrange") || (thing.isEmpty() && isTrackView (f->GetMainHwnd(), x, y)))
     {
         f->GetSet_ArrangeView2 (nullptr, false, x, x + 1, &at, &end);
         if (f->GetToggleCommandState (1157) == 1) at = f->SnapToGrid (nullptr, at);     // Options: Toggle snapping

@@ -70,7 +70,8 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
     const auto before = l.cuts;
     const auto plain = plainCuts (true, loopSteps, f.length);
     const int first = f.firstCell();
-    for (int tries = 0; tries < 8 && l.cuts == before; ++tries)
+    const auto silent = [&] { for (int c = first; c < fillCells; ++c) if (l.cuts[(size_t) c].vel > 0) return false; return true; };
+    for (int tries = 0; tries < 50 && (l.cuts == before || silent()); ++tries)       // every press gives something new that can be heard
     {
         if (! l.sound.loop)                                     // hits, denser towards the end
         {

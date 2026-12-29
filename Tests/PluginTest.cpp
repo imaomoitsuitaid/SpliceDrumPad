@@ -339,6 +339,21 @@ int main (int argc, char** argv)
             }
             check (ok, "random cuts and stutter, " + juce::String (len) + " cells");
         }
+        {
+            juce::MemoryBlock mb; p.getStateInformation (mb);
+            SpliceDrumPadProcessor many (&lib); many.setStateInformation (mb.getData(), (int) mb.getSize());
+            many.edit ([] (Project& q) { q.fill().length = 4; });
+            int bad = 0;
+            for (int i = 0; i < 400; ++i)
+            {
+                const auto& now = many.project().fill().layers[(size_t) (i % 2)].cuts;
+                const auto before = now;
+                many.chop (i % 2, SpliceDrumPadProcessor::Chop::random);
+                bool any = false; for (int c = fillCells - 4; c < fillCells; ++c) any = any || now[(size_t) c].vel > 0;
+                bad += any && ! (now == before) ? 0 : 1;
+            }
+            check (bad == 0, "every press of Random cuts gives something new that can be heard (" + juce::String (bad) + " of 400 did not)");
+        }
         const auto cuts = f.layers[0].cuts;
         p.setLaneSample (f0, info (loop));
         check (f.layers[0].cuts == cuts, "cuts made by hand stay with another sound");

@@ -64,6 +64,7 @@ struct ReaperHost::Functions
     double (*TimeMap2_timeToQN) (void*, double);
     double (*TimeMap2_QNToTime) (void*, double);
     void   (*SelectAllMediaItems) (void*, bool);
+    void   (*Undo_OnStateChange2) (void*, const char*);
     void   (*Undo_BeginBlock2) (void*);
     void   (*Undo_EndBlock2) (void*, const char*, int);
     void   (*PreventUIRefresh) (int);
@@ -87,7 +88,7 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (ColorToNative) SDP_GET (AddMediaItemToTrack)
     SDP_GET (SetMediaItemInfo_Value) SDP_GET (AddTakeToMediaItem) SDP_GET (PCM_Source_CreateFromFile) SDP_GET (SetMediaItemTake_Source)
     SDP_GET (SetMediaItemTakeInfo_Value) SDP_GET (GetSetMediaItemTakeInfo_String) SDP_GET (TimeMap2_timeToQN) SDP_GET (TimeMap2_QNToTime)
-    SDP_GET (SelectAllMediaItems) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
+    SDP_GET (SelectAllMediaItems) SDP_GET (Undo_OnStateChange2) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
     SDP_GET (UpdateArrange) SDP_GET (Main_OnCommand)
     #undef SDP_GET
     reaper->release();
@@ -129,6 +130,7 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
     const double qn = f->TimeMap2_timeToQN (nullptr, at);
     int made = 0;
     f->PreventUIRefresh (1);
+    f->Undo_OnStateChange2 (nullptr, "Splice Drum Pad: edit");      // what undoing the drop goes back to: the plug-in as it is now
     f->Undo_BeginBlock2 (nullptr);
     f->SelectAllMediaItems (nullptr, false);
     for (auto& t : tracks)

@@ -19,6 +19,22 @@
 | プリセット共通 | 呼び出しは Undo で戻せます。右端の「…」で名前の変更・上書き・削除。どのプロジェクトからでも使えます |
 | ランダム | トラックのサイコロで 1 つだけ、「Random sounds」で全部。パターンはそのまま。鍵を閉めたトラックは変わりません。絞り込みはランダムにも効きます |
 | 書き出し | 右上の「MIDI」「WAV」「WAV x lanes」を DAW へドラッグ。MIDI はこのプラグインを挿したトラックに置きます。ファイルは `Documents\Splice Drum Pad` に残ります |
+| 1 発ずつ並べる（REAPER） | 「WAV x lanes」を REAPER のタイムラインに落とすと、音ごとに新しいトラックができ、1 発ずつ別のアイテムで並びます。続けて鳴るループは 1 本のままです。REAPER の「元に戻す」1 回で消せます。ほかの DAW では、音ごとの長い WAV になります |
+| フィル | 「Fill」タブ。下の「フィル」を見てください |
+
+### フィル
+
+「Fill」タブで、小節の切り替わりの直前に入るフィルを作ります。4 種類まで保存でき、それぞれ 4 枚まで重ねられます。フィルのサンプルは、終わりが小節線に揃うように置かれます。
+
+| やりたいこと | 操作 |
+|---|---|
+| 音を入れる | レイヤーを選び、左の一覧をクリック。0.45 秒より長い音はテンポに合わせます |
+| 入る場所 | 「every」で何小節ごとか、「Length」で長さ（1 拍〜2 小節）。「Drums stop during the fill」がオンなら、フィルが鳴り始めた所からドラムが止まります |
+| 刻む | 「Random cuts」（押すたびに変わる）、「Stutter」（だんだん細かく連打）、「Uncut」（元どおり） |
+| 自分で刻む | マス目をクリックでオン／オフ、ホイールで強さ、右クリックで連打と逆再生。マスを選んで下の波形をクリックすると、そこで鳴らす部分が変わります |
+| 書き出し | 右上が「Drums + fill」「Fill」「Fill x layers」に変わります |
+
+「Play this fill」がオンの間は、DAW の再生に合わせて鳴ります。
 
 「Play with DAW」がオンの間は、DAW の再生に合わせてパターンが鳴ります。書き出したものを置くと二重に鳴るので、ドラッグした時に自動でオフになります。
 
@@ -46,3 +62,5 @@ cmake --build build-test --target PluginTest HostTest SpliceDrumPad_VST3
 ./build-test/PluginTest_artefacts/Release/PluginTest work screenshot.png
 ./build-test/HostTest_artefacts/Release/HostTest "build-test/SpliceDrumPad_artefacts/Release/VST3/Splice Drum Pad.vst3"
 ```
+
+`Tests/reaper` は、`main` 以外のブランチに push した時に、本物の REAPER で「WAV x lanes」のドラッグを試します。

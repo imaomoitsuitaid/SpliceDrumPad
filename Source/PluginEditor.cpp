@@ -759,7 +759,7 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     }
     on.setTooltip ("On: the fill plays whenever the DAW plays, also when the pattern is in the track as MIDI");
     on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().on = b; }); };
-    stopDrums.setTooltip ("Off: the pattern goes on underneath");
+    stopDrums.setTooltip ("On: the drums stop where the first layer starts to play.  Off: the pattern goes on underneath");
     stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
@@ -1021,7 +1021,7 @@ void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
     if (paintLayer < 0) return;
     const auto spot = find ({ e.x, row (paintLayer).getCentreY() });
     if (spot.zone != cells || spot.cell == lastPainted) return;
-    const int steps = ed.proc.loopStepsOf (firstLayer + paintLayer), a = juce::jmin (spot.cell, lastPainted), b = juce::jmax (spot.cell, lastPainted);
+    const int steps = ed.proc.phraseSteps (firstLayer + paintLayer), a = juce::jmin (spot.cell, lastPainted), b = juce::jmax (spot.cell, lastPainted);
     lastPainted = spot.cell;
     ed.proc.edit ([&] (Project& p)
     {
@@ -1107,7 +1107,7 @@ void SpliceDrumPadEditor::FillView::cutMenu (int l, int c)
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, l, c, loop] (int r)
     {
         if (r == 0) return;
-        const int steps = ed.proc.loopStepsOf (firstLayer + l);
+        const int steps = ed.proc.phraseSteps (firstLayer + l);
         ed.proc.edit ([&] (Project& p)
         {
             auto& cuts = p.fill().layers[(size_t) l].cuts;
@@ -1209,7 +1209,7 @@ void SpliceDrumPadEditor::Detail::refresh()
     const auto snap = ed.proc.getSnapshot();
     const auto lp = snap->loops[(size_t) ed.selected];
     loopLength.setVisible (l.loop);
-    if (lp != nullptr) loopLength.setButtonText ("Loop: " + (lp->steps % 16 == 0 ? juce::String (lp->steps / 16) + (lp->steps == 16 ? " bar" : " bars") : juce::String (lp->steps / 4.0, lp->steps % 4 == 0 ? 0 : 2) + " beats"));
+    if (lp != nullptr) loopLength.setButtonText ("Loop: " + (lp->steps % 16 == 0 ? juce::String (lp->steps / 16) + (lp->steps == 16 ? " bar" : " bars") : juce::String (lp->steps / 4.0, lp->steps % 4 == 0 ? 0 : 1) + " beats"));
     const auto smp = snap->samples[(size_t) ed.selected];
     if (smp != shapeOf || shape.isEmpty())
     {

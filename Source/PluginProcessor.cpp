@@ -81,14 +81,10 @@ static void putSample (Project& p, int slot, const SampleInfo& s)
 // Fills are phrases, also those that Splice calls one-shots: they have to follow the tempo to end on the bar line and to be cut.
 static bool cutByTempo (const SampleInfo& s) { return s.loop || (s.kind == Kind::fill && s.seconds > 0.45); }
 
-// Without a tempo in the name: the length that changes the speed least
+// Without a tempo in the name: as many 16ths as it lasts now, so it keeps its speed
 static int stepsAtTempo (const SampleInfo& s, double bpm)
 {
-    if (tempoFromName (s.file.getFileName()) > 0.0) return 0;   // automatic
-    int best = 16; double least = 1.0e9;
-    for (int steps : { 4, 8, 16, 32, 64, 128 })
-        if (const double d = std::abs (std::log2 (steps * 15.0 / bpm / juce::jmax (0.01, s.seconds))); d < least) { least = d; best = steps; }
-    return best;
+    return tempoFromName (s.file.getFileName()) > 0.0 ? 0 : juce::jlimit (1, 1024, juce::roundToInt (s.seconds * bpm / 15.0));
 }
 
 void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s)
@@ -103,7 +99,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s)
     const int length = proj.fill().length;
     const bool first = proj.fill().empty();
     // cuts made by hand stay when another sound is tried out
-    const bool plain = before.sound.path.isEmpty() || before.sound.loop != cutByTempo (s) || before.cuts == plainCuts (before.sound.loop, loopStepsOf (slot), length);
+    const bool plain = before.sound.path.isEmpty() || before.sound.loop != cutByTempo (s) || before.cuts == plainCuts (before.sound.loop, phraseSteps (slot), length);
     endGroup();
     edit ([&] (Project& p)
     {
@@ -116,7 +112,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s)
     edit ([&] (Project& p)                                      // the length of the loop is known now
     {
         auto& f = p.fill();
-        const int steps = loopStepsOf (slot);
+        const int steps = phraseSteps (slot);
         if (first)
         {
             f.on = true;
@@ -131,7 +127,7 @@ void SpliceDrumPadProcessor::setLoop (int slot, bool on)
 {
     endGroup();
     edit ([&] (Project& p) { p.at (slot).loop = on; }, "loop");
-    if (isLayer (slot)) edit ([&] (Project& p) { p.fill().layers[(size_t) (slot - firstLayer)].cuts = plainCuts (on, loopStepsOf (slot), p.fill().length); }, "loop");
+    if (isLayer (slot)) edit ([&] (Project& p) { p.fill().layers[(size_t) (slot - firstLayer)].cuts = plainCuts (on, phraseSteps (slot), p.fill().length); }, "loop");
     endGroup();
 }
 
@@ -140,9 +136,10 @@ void SpliceDrumPadProcessor::chop (int layer, Chop how)
     edit ([&] (Project& p)
     {
         auto& f = p.fill();
-        const int steps = loopStepsOf (firstLayer + layer);
-        if (how == Chop::random)       chopRandom (f, layer, steps, random);
-        else if (how == Chop::stutter) chopStutter (f, layer, steps);
+        const auto level = phraseLevels (firstLayer + layer);
+        const int steps = phraseSteps (firstLayer + layer);
+        if (how == Chop::random)       chopRandom (f, layer, level, random);
+        else if (how == Chop::stutter) chopStutter (f, layer, level);
         else f.layers[(size_t) layer].cuts = plainCuts (f.layers[(size_t) layer].sound.loop, steps, f.length);
     });
 }
@@ -152,6 +149,27 @@ int SpliceDrumPadProcessor::loopStepsOf (int slot) const
     const auto l = current != nullptr ? current->loops[(size_t) slot] : nullptr;
     return l != nullptr ? l->steps : 16;
 }
+
+std::vector<float> SpliceDrumPadProcessor::phraseLevels (int slot) const
+{
+    std::vector<float> level;
+    const auto l = current != nullptr ? current->loops[(size_t) slot] : nullptr;
+    if (l == nullptr) return level;
+    const int n = l->audio.getNumSamples();
+    for (int i = 0; i < l->steps; ++i)
+    {
+        const int a = (int) ((juce::int64) n * i / l->steps), b = (int) ((juce::int64) n * (i + 1) / l->steps);
+        level.push_back (juce::jmax (l->audio.getRMSLevel (0, a, b - a), l->audio.getRMSLevel (1, a, b - a)));
+    }
+    if (proj.at (slot).loopSteps == 0) return level;            // a tempo in the name: it was made to fit
+    int used = l->steps;
+    const float quiet = *std::max_element (level.begin(), level.end()) * 0.04f;
+    while (used > 1 && level[(size_t) used - 1] < quiet) --used;
+    level.resize ((size_t) juce::jmin (l->steps, (used + 3) / 4 * 4));
+    return level;
+}
+
+int SpliceDrumPadProcessor::phraseSteps (int slot) const { const auto n = (int) phraseLevels (slot).size(); return n > 0 ? n : 16; }
 
 int SpliceDrumPadProcessor::randomise (int slot, bool favouritesOnly, bool dryOnly)
 {

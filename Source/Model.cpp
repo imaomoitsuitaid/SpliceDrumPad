@@ -58,8 +58,14 @@ std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length)
     return out;
 }
 
-void chopRandom (Fill& f, int layer, int loopSteps, juce::Random& r)
+static bool isLoud (const std::vector<float>& level, int part, float share)
 {
+    return juce::isPositiveAndBelow (part, (int) level.size()) && level[(size_t) part] >= share * *std::max_element (level.begin(), level.end());
+}
+
+void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Random& r)
+{
+    const int loopSteps = juce::jmax (1, (int) level.size());
     auto& l = f.layers[(size_t) layer];
     const auto before = l.cuts;
     const auto plain = plainCuts (true, loopSteps, f.length);
@@ -82,7 +88,9 @@ void chopRandom (Fill& f, int layer, int loopSteps, juce::Random& r)
         for (int c = first; c < fillCells; c += 2)
         {
             const float x = r.nextFloat();
-            const int other = from + 4 * r.nextInt (parts) + c % 4;
+            int other = from + 4 * r.nextInt (parts) + c % 4;
+            for (int again = 0; again < 12 && ! isLoud (level, other, 0.15f) && ! isLoud (level, other + 1, 0.15f); ++again)
+                other = from + 4 * r.nextInt (parts) + (again < 6 ? c % 4 : 2 * r.nextInt (2));
             const int here = x < 0.4f && plain[(size_t) c].vel > 0 ? plain[(size_t) c].part : juce::jmin (other, loopSteps - 1);
             Cut a { 100, 1, (juce::int16) here, false }, b { 100, 1, (juce::int16) ((here + 1) % loopSteps), false };
             if (x > 0.6f && x < 0.8f) b = a;                                    // the same part twice
@@ -94,11 +102,14 @@ void chopRandom (Fill& f, int layer, int loopSteps, juce::Random& r)
     }
 }
 
-void chopStutter (Fill& f, int layer, int loopSteps)
+void chopStutter (Fill& f, int layer, const std::vector<float>& level)
 {
+    const int loopSteps = juce::jmax (1, (int) level.size());
     auto& l = f.layers[(size_t) layer];
     const int first = f.firstCell(), n = f.length;
     const auto plain = plainCuts (true, loopSteps, n);
+    int part = juce::jmax (0, loopSteps - n / 2) & ~1;           // what is repeated: the part at the middle, or the next one with a hit
+    for (int i = 0; i < loopSteps && ! isLoud (level, part, 0.35f); ++i) part = (part + 1) % loopSteps;
     for (int i = 0; i < n; ++i)
     {
         auto& c = l.cuts[(size_t) (first + i)];
@@ -106,7 +117,6 @@ void chopStutter (Fill& f, int layer, int loopSteps)
         {
             // first half as recorded, then the part at the middle: every 8th, every 16th, twice per 16th
             if (i < n / 2) { c = plain[(size_t) (first + i)]; continue; }
-            const auto part = (juce::int16) (juce::jmax (0, loopSteps - n / 2) & ~1);
             const bool second = i < n * 3 / 4 && i % 2 == 1;
             c = { 100, (juce::uint8) (i >= n * 7 / 8 ? 2 : 1), (juce::int16) ((part + (second ? 1 : 0)) % loopSteps), false };
         }

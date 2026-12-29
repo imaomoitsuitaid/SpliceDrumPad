@@ -31,6 +31,9 @@ public:
     enum class Chop { plain, random, stutter };
     void chop (int layer, Chop);
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
+    // How loud each 16th of the loop is, without the fading tail of a sample that has no tempo, in whole beats
+    std::vector<float> phraseLevels (int slot) const;
+    int phraseSteps (int slot) const;
     // Another sound of the same kind for one lane, or for all lanes that are not locked (-1), or all layers of the fill (-2). Returns how many changed.
     int randomise (int slot, bool favouritesOnly, bool dryOnly);
 

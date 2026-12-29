@@ -396,6 +396,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
     struct Event { int offset; Hit hit; };
     std::array<Event, 512> events; size_t num = 0;
     const auto& fill = p.fill();
+    const int quietFrom = fill.firstPlaying();
     double start = t.ppq;                                       // of this block
     if (wasPlaying && ! t.playing) fadeAll();
     if (t.playing)
@@ -419,7 +420,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                 }
             };
             const int cell = t.fill ? fill.cellAt (k) : -1;
-            if (t.pattern && (cell < 0 || ! fill.stopDrums))
+            if (t.pattern && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
                 hits.clear();
@@ -463,7 +464,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
             if (! m.isNoteOnOrOff()) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
-            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0)) >= 0) continue;
+            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0)) >= quietFrom) continue;
             int sliceLane = -1;
             for (int i = 0; i < (int) p.lanes.size(); ++i)
                 if (p.lanes[(size_t) i].loop && p.loopChannel (i) == m.getChannel()) sliceLane = i;

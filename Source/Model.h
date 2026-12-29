@@ -69,11 +69,18 @@ struct Layer
 // Plays in the last 16ths before every n-th bar line of the song
 struct Fill
 {
-    bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent meanwhile
+    bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     std::array<Layer, maxLayers> layers;
     int firstCell() const { return fillCells - length; }
     bool empty() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
+    // The drums go on until the first cell that plays something
+    int firstPlaying() const
+    {
+        for (int c = firstCell(); c < fillCells; ++c)
+            for (auto& l : layers) if (l.cuts[(size_t) c].vel > 0 && l.sound.path.isNotEmpty() && ! l.sound.mute) return c;
+        return fillCells;
+    }
     // which cell the k-th 16th of the song is, -1 = none
     int cellAt (juce::int64 k) const
     {
@@ -86,9 +93,9 @@ constexpr int firstLayer = maxLanes + 1, maxSlots = firstLayer + maxLayers;
 inline bool isLayer (int slot) { return slot >= firstLayer; }
 // A loop as it was recorded, its end on the bar line; a one-shot once, at the start of the fill
 std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
-// Ready-made ways to cut the part of a layer that plays. loopSteps = length of its loop.
-void chopRandom (Fill&, int layer, int loopSteps, juce::Random&);  // parts swapped, repeated, turned round
-void chopStutter (Fill&, int layer, int loopSteps);                // repeats that get faster towards the bar line
+// Ready-made ways to cut the part of a layer that plays. level = how loud each 16th of its loop is: nearly silent ones are not picked.
+void chopRandom (Fill&, int layer, const std::vector<float>& level, juce::Random&);  // parts swapped, repeated, turned round
+void chopStutter (Fill&, int layer, const std::vector<float>& level);                // repeats that get faster towards the bar line
 
 struct Project
 {

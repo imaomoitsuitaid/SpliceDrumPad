@@ -307,6 +307,23 @@ int main (int argc, char** argv)
         at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 27, 28, 30, 32 }, "the fill also replaces drums that come in as MIDI");
         p.edit ([] (Project& q) { q.fill().on = false; });
         at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 28, 32 }, "switched off, everything is as before");
+        p.edit ([] (Project& q) { q.fill().on = true; q.fill().length = 16; q.fill().layers[0].cuts = plainCuts (true, 8, 16); });
+        at (play (p, sr, bpm, 4.0, 15.8 * st / sr, nullptr), { 8, 10, 13 }, "a phrase shorter than the fill ends on the bar line");
+        p.edit ([] (Project& q) { q.followHost = true; });
+        at (play (p, sr, bpm, 4.0, 15.8 * st / sr, nullptr), { 0, 4, 8, 10, 13 }, "the drums go on until it starts");
+        p.edit ([] (Project& q) { q.fill().on = false; });
+        {
+            // a one-shot fill with a long tail and no tempo in its name
+            const auto shot = put (root, "B/fills/b_fill_oneshot.wav", [&] { juce::AudioBuffer<float> x (1, 23 * 60 * 44100 / (176 * 4)); x.clear(); const auto y = loopSound (44100, 176, 8, { 0, 2, 4, 6 }); x.copyFrom (0, 0, y, 0, 0, y.getNumSamples()); return x; }(), 44100);
+            lib.rescan();
+            for (int i = 0; i < 200 && (lib.isScanning() || lib.find (shot.getFullPathName()) == nullptr); ++i) pump (20);
+            SpliceDrumPadProcessor q2 (&lib);
+            q2.setTempo (bpm);
+            q2.setLaneSample (f0, info (shot));
+            renderFill (*q2.getSnapshot(), bpm, sr, -1, all);
+            check (q2.project().fill().length == 8, "its tail does not count: " + juce::String (q2.project().fill().length) + " cells");
+            at (all, { 0, 2, 4, 6 }, "it keeps its speed and ends on the bar line");
+        }
         // ready-made cuts
         for (int len : { 4, 8, 16, 32 })
         {

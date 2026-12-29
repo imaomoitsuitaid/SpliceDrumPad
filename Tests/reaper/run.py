@@ -22,6 +22,7 @@ def answer():               # REAPER's own questions on a fresh install
     wanted = ["&Yes"], ["Still Evaluating", "OK", "&OK", "Close", "Cancel", "&No"]
     for h, title, cls in windows():
         if cls != "#32770": continue
+        if title.startswith("About REAPER"): u.PostMessageW(h, 0x0010, 0, 0); continue
         buttons = [c for c in windows(h) if c[2] == "Button"]
         for name in wanted[0 if "Portable" in title else 1]:
             hit = [b for b in buttons if b[1] == name]
@@ -83,6 +84,8 @@ def press(x, y): u.SetCursorPos(x, y); time.sleep(.3); u.mouse_event(2, 0, 0, 0,
 def release(): u.mouse_event(4, 0, 0, 0, 0); time.sleep(.3)
 def drag(n):
     r = editor()
+    if r is None:
+        print("no editor for drag", n); describe(); shot(f"noeditor{n}.png"); return
     if n == 2:
         press(r.left + 475, r.top + 103); release()
         shot("fillpage.png")

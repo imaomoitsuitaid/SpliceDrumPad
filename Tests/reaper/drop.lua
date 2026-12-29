@@ -67,6 +67,8 @@ local function go()
   end
   r.Main_OnCommand(40029, 0) wait(0.5)
   check(r.CountTracks(0) == 1, "one undo takes it all back")
+  say("       editor still open after the undo: " .. tostring(r.TrackFX_GetOpen(r.GetTrack(0, 0), 0)))
+  r.TrackFX_Show(r.GetTrack(0, 0), 0, 3) wait(2)
   signal("drag2") waitFor("dropped2")
   t = tracks()
   check(#t == 2 and t[2].name == "Fill 1" and #t[2].items == 3, "the fill arrives as single cuts")

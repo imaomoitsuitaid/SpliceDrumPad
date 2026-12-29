@@ -143,9 +143,10 @@ LoopPtr stretchLoop (const Sample& s, int steps, double bpm, double outRate, flo
 // ---- sequence ---------------------------------------------------------------
 bool Snapshot::audible (int lane) const
 {
-    bool solo = false;
-    for (auto& l : project.lanes) solo = solo || l.solo;
-    auto& l = project.lanes[(size_t) lane];
+    bool solo = false;                                          // among the drums, or among the layers of the fill
+    if (isLayer (lane)) for (auto& l : project.fill().layers) solo = solo || l.sound.solo;
+    else                for (auto& l : project.lanes) solo = solo || l.solo;
+    auto& l = project.at (lane);
     return ! l.mute && (! solo || l.solo);
 }
 
@@ -182,10 +183,24 @@ void collectHits (const Project& p, int step, std::vector<Hit>& out)
     }
 }
 
+void collectCuts (const Project& p, int cell, std::vector<Hit>& out)
+{
+    const auto& f = p.fill();
+    for (int i = 0; i < maxLayers; ++i)
+    {
+        const auto& l = f.layers[(size_t) i];
+        const auto& c = l.cuts[(size_t) cell];
+        if (c.vel == 0 || l.sound.path.isEmpty()) continue;
+        const int n = juce::jmax (1, (int) c.roll);
+        for (int r = 0; r < n; ++r)
+            out.push_back ({ (double) r / n * 0.25, 0.25 / n, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 });
+    }
+}
+
 void Engine::prepare (double sampleRate)
 {
     sr = sampleRate;
-    hits.reserve (maxLanes * 8 * 4);
+    hits.reserve (maxSlots * 8 * 4);
     reset();
 }
 
@@ -221,9 +236,9 @@ static void setPan (float dB, float pan, float vel, float& l, float& r)
     r = g * juce::jmin (1.0f, 1.0f + pan);
 }
 
-void Engine::playShot (const Snapshot& s, int lane, float vel, int offset)
+void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool back)
 {
-    const auto& l = s.project.lanes[(size_t) lane];
+    const auto& l = s.project.at (lane);
     const auto& smp = s.samples[(size_t) lane];
     if (smp == nullptr) return;
     releaseLane (lane, offset);
@@ -235,21 +250,21 @@ void Engine::playShot (const Snapshot& s, int lane, float vel, int offset)
     v.active = true; v.lane = lane; v.sample = smp; v.age = ++counter;
     const double n = smp->audio.getNumSamples();
     v.rate = smp->rate / sr * std::pow (2.0, l.pitch / 12.0);
-    v.reverse = l.reverse;
+    v.reverse = l.reverse != back;
     v.pos = l.start * n;
     v.end = n;
     const double full = (v.end - v.pos) / v.rate;
     v.length = juce::jmin (full, lengthToSeconds (l.length) * sr);
-    if (l.reverse) v.end = juce::jmin (n, v.pos + v.length * v.rate);
+    if (v.reverse) v.end = juce::jmin (n, v.pos + v.length * v.rate);
     setPan (l.volume, l.pan, vel, v.left, v.right);
-    v.gain = l.start > 0.0f || l.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
+    v.gain = l.start > 0.0f || v.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
     v.slope = (float) (1.0 / (0.001 * sr));
     hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
 }
 
-void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger)
+void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back)
 {
-    const auto& l = s.project.lanes[(size_t) lane];
+    const auto& l = s.project.at (lane);
     const auto& lp = s.loops[(size_t) lane];
     if (lp == nullptr) return;
     const double perStep = (double) lp->audio.getNumSamples() / lp->steps;
@@ -259,9 +274,9 @@ void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, doubl
     setPan (l.volume, l.pan, vel, left, right);
     const double gate = juce::jmin (steps, l.length >= 0.999f ? 1.0e9 : lengthToSeconds (l.length) * sr / samplesPerStep) * samplesPerStep;
     hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
-    if (! retrigger && l.length >= 0.999f)
+    if (! retrigger && ! back && l.length >= 0.999f)
         for (auto& v : voices)
-            if (v.active && v.isLoop && v.lane == lane && ! v.releasing && v.loop == lp)
+            if (v.active && v.isLoop && v.lane == lane && ! v.releasing && v.rate > 0.0 && v.loop == lp)
             {
                 double gap = std::abs (v.pos - at);
                 gap = juce::jmin (gap, lp->audio.getNumSamples() - gap);
@@ -278,6 +293,7 @@ void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, doubl
     v.active = v.isLoop = true; v.lane = lane; v.loop = lp; v.age = ++counter;
     v.pos = at;
     v.rate = perStep / samplesPerStep;                          // 1 unless the tempo has just changed
+    if (back) { v.pos = std::fmod (at + gate * v.rate, (double) lp->audio.getNumSamples()); v.rate = -v.rate; }
     v.left = left; v.right = right;
     v.gate = gate;
     v.gain = 0.0f;
@@ -298,15 +314,25 @@ void Engine::preview (SamplePtr smp)
     v.slope = (float) (1.0 / (0.003 * sr));
 }
 
-void Engine::previewLane (const Snapshot& s, int lane)
+void Engine::previewLane (const Snapshot& s, int lane, int cell)
 {
-    if (lane < 0 || lane >= (int) s.project.lanes.size()) return;
-    if (s.project.lanes[(size_t) lane].loop)
+    if (! s.project.has (lane)) return;
+    const double perStep = 15.0 / bpmNow * sr;
+    if (isLayer (lane) && cell >= 0)
     {
-        if (auto& lp = s.loops[(size_t) lane]) playSlice (s, lane, 0, 1.0f, juce::jmin (16, lp->steps), 15.0 / bpmNow * sr, 0, true);
+        const auto& c = s.project.fill().layers[(size_t) (lane - firstLayer)].cuts[(size_t) cell];
+        if (s.project.at (lane).loop) playSlice (s, lane, c.part, 1.0f, 1.0, perStep, 0, true, c.back);
+        else playShot (s, lane, 1.0f, 0, c.back);
+        return;
+    }
+    if (s.project.at (lane).loop)
+    {
+        if (auto& lp = s.loops[(size_t) lane]) playSlice (s, lane, 0, 1.0f, juce::jmin (isLayer (lane) ? 32 : 16, lp->steps), perStep, 0, true);
     }
     else playShot (s, lane, 1.0f, 0);
 }
+
+void Engine::playOnce (const Snapshot& s, int slot, bool back) { playShot (s, slot, 1.0f, 0, back); }
 
 void Engine::fadeAll()
 {
@@ -352,7 +378,7 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
             if (v.isLoop)
             {
                 v.pos += v.rate;
-                if (v.pos >= n) v.pos -= n;
+                if (v.pos >= n) v.pos -= n; else if (v.pos < 0.0) v.pos += n;
             }
         }
         if (! v.active) { v.sample.reset(); v.loop.reset(); }   // never the last owner, see SpliceDrumPadProcessor::keepAlive
@@ -369,6 +395,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
 
     struct Event { int offset; Hit hit; };
     std::array<Event, 512> events; size_t num = 0;
+    const auto& fill = p.fill();
+    double start = t.ppq;                                       // of this block
     if (wasPlaying && ! t.playing) fadeAll();
     if (t.playing)
     {
@@ -381,17 +409,32 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         const double patLen = steps * 0.25;
         for (auto k = (juce::int64) std::floor (from * 4.0) - 1; k <= (juce::int64) std::floor (to * 4.0); ++k)
         {
-            const auto cycle = (juce::int64) std::floor ((double) k / steps);
-            hits.clear();
-            collectHits (p, (int) (k - cycle * steps), hits);
-            for (auto& h : hits)
+            auto add = [&] (double offset)
             {
-                const double when = cycle * patLen + h.ppq;
-                if (when < from - 1.0e-9 || when >= to - 1.0e-9 || ! s.audible (h.lane) || num >= events.size()) continue;
-                events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
+                for (auto& h : hits)
+                {
+                    const double when = offset + h.ppq;
+                    if (when < from - 1.0e-9 || when >= to - 1.0e-9 || ! s.audible (h.lane) || num >= events.size()) continue;
+                    events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
+                }
+            };
+            const int cell = t.fill ? fill.cellAt (k) : -1;
+            if (t.pattern && (cell < 0 || ! fill.stopDrums))
+            {
+                const auto cycle = (juce::int64) std::floor ((double) k / steps);
+                hits.clear();
+                collectHits (p, (int) (k - cycle * steps), hits);
+                add (cycle * patLen);
+            }
+            if (cell >= 0)
+            {
+                hits.clear();
+                collectCuts (p, cell, hits);
+                add ((double) k * 0.25);
             }
         }
         expectedPpq = to;
+        start = from;
         std::stable_sort (events.begin(), events.begin() + (std::ptrdiff_t) num, [] (const Event& a, const Event& b) { return a.offset < b.offset; });
     }
     wasPlaying = t.playing;
@@ -403,8 +446,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         {
             const auto& h = events[next].hit;
             renderTo (events[next].offset);
-            if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at);
-            else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.length < 0.249);
+            if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back);
+            else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back);
         }
     };
     int lastLoopChannel = 1;
@@ -419,6 +462,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             renderTo (pos);
             if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
             if (! m.isNoteOnOrOff()) continue;
+            // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
+            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0)) >= 0) continue;
             int sliceLane = -1;
             for (int i = 0; i < (int) p.lanes.size(); ++i)
                 if (p.lanes[(size_t) i].loop && p.loopChannel (i) == m.getChannel()) sliceLane = i;
@@ -455,6 +500,28 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
 }
 
 // ---- export -----------------------------------------------------------------
+static bool renderSpan (const Snapshot& s, double sampleRate, Engine::Transport t, int steps, juce::AudioBuffer<float>& out)
+{
+    const int total = juce::roundToInt (steps * 15.0 / t.bpm * sampleRate);
+    out.setSize (2, total);
+    out.clear();
+    Engine e;
+    e.prepare (sampleRate);
+    const double from = t.ppq;
+    for (int i = 0; i < total;)
+    {
+        const int n = juce::jmin (512, total - i);
+        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, n);
+        t.ppq = from + i * t.bpm / 60.0 / sampleRate;
+        e.process (part, n, s, t);
+        i += n;
+    }
+    out.applyGain (juce::Decibels::decibelsToGain (s.project.master, -60.0f));
+    const int fade = juce::jmin (total, (int) (sampleRate * 0.003));
+    out.applyGainRamp (total - fade, fade, 1.0f, 0.0f);
+    return out.getMagnitude (0, total) > 0.0f;
+}
+
 bool renderPattern (const Snapshot& s, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out)
 {
     auto copy = s;
@@ -465,22 +532,119 @@ bool renderPattern (const Snapshot& s, double bpm, double sampleRate, int onlyLa
             if (i == onlyLane) { l.mute = ! s.audible (i); l.solo = false; }
             else { l.mute = true; l.solo = false; }
         }
-    const int total = juce::roundToInt (copy.project.pattern().numSteps() * 15.0 / bpm * sampleRate);
-    out.setSize (2, total);
+    return renderSpan (copy, sampleRate, { true, 0.0, bpm }, copy.project.pattern().numSteps(), out);
+}
+
+bool renderFill (const Snapshot& s, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out)
+{
+    auto copy = s;
+    auto& f = copy.project.fill();
+    if (onlyLayer >= 0)
+        for (int i = 0; i < maxLayers; ++i) { auto& l = f.layers[(size_t) i].sound; l.mute = i != onlyLayer || ! s.audible (firstLayer + i); l.solo = false; }
+    return renderSpan (copy, sampleRate, { true, f.every * 4.0 - f.length * 0.25, bpm, false, true }, f.length, out);
+}
+
+bool renderPhrase (const Snapshot& s, double bpm, double sampleRate, juce::AudioBuffer<float>& out)
+{
+    return renderSpan (s, sampleRate, { true, 0.0, bpm, true, true }, s.project.fill().every * 16, out);
+}
+
+static double shotSeconds (const Snapshot& s, int slot)
+{
+    const auto& smp = s.samples[(size_t) slot];
+    if (smp == nullptr) return 0.0;
+    const auto& l = s.project.at (slot);
+    return juce::jmin ((1.0 - l.start) * smp->audio.getNumSamples() / smp->rate / std::pow (2.0, l.pitch / 12.0), lengthToSeconds (l.length));
+}
+
+std::vector<Clip> collectClips (const Snapshot& s, double bpm, bool ofFill)
+{
+    const auto& p = s.project;
+    std::vector<Hit> hits;
+    const int steps = ofFill ? p.fill().length : p.pattern().numSteps();
+    for (int i = 0; i < steps; ++i)
+    {
+        const auto n = hits.size();
+        if (ofFill) { collectCuts (p, p.fill().firstCell() + i, hits); for (auto k = n; k < hits.size(); ++k) hits[k].ppq += i * 0.25; }
+        else collectHits (p, i, hits);
+    }
+    hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Hit& h) { return ! s.audible (h.lane) || (h.slice < 0 ? s.samples[(size_t) h.lane] == nullptr : s.loops[(size_t) h.lane] == nullptr); }), hits.end());
+    std::stable_sort (hits.begin(), hits.end(), [] (const Hit& a, const Hit& b) { return a.ppq < b.ppq; });
+
+    const double beat = 60.0 / bpm;
+    std::vector<Clip> out;
+    for (size_t i = 0; i < hits.size(); ++i)
+    {
+        const auto& h = hits[i];
+        const auto& l = p.at (h.lane);
+        Clip c { h.lane, h.ppq, 0.0, 0.0, (float) h.vel / 127.0f, h.slice >= 0, h.back, false };
+        if (h.slice < 0)
+        {
+            c.seconds = shotSeconds (s, h.lane);
+            for (size_t k = i + 1; k < hits.size(); ++k)
+            {
+                const auto& n = hits[k];
+                const bool stops = n.lane == h.lane || (l.kind == Kind::openHat && n.slice < 0 && p.at (n.lane).kind == Kind::hat && ! isLayer (h.lane));
+                if (! stops || n.ppq <= h.ppq) continue;
+                if ((n.ppq - h.ppq) * beat < c.seconds) { c.seconds = (n.ppq - h.ppq) * beat; c.cut = true; }
+                break;
+            }
+        }
+        else
+        {
+            const auto& loop = *s.loops[(size_t) h.lane];
+            const double perStep = 0.25 * beat, total = loop.steps * perStep;
+            const bool whole = l.length >= 0.999f;
+            c.seconds = juce::jmin (h.length * beat, whole ? 1.0e9 : lengthToSeconds (l.length));
+            c.offset = ((h.slice + juce::roundToInt (l.start * loop.steps)) % loop.steps) * perStep;
+            c.cut = true;
+            if (c.back) c.offset = std::fmod (total * 2.0 - c.offset - c.seconds, total);
+            else if (whole && ! h.retrigger && h.length > 0.249)
+            {
+                const auto before = std::find_if (out.rbegin(), out.rend(), [&] (const Clip& x) { return x.slot == h.lane; });
+                if (before != out.rend() && ! before->back && juce::approximatelyEqual (before->gain, c.gain) && std::abs (before->ppq + before->seconds / beat - c.ppq) < 1.0e-6
+                    && std::abs (std::remainder (before->offset + before->seconds - c.offset, total)) < 1.0e-6)
+                {
+                    before->seconds += c.seconds;
+                    continue;
+                }
+            }
+        }
+        if (c.seconds > 0.0005) out.push_back (c);
+    }
+    return out;
+}
+
+bool renderSound (const Snapshot& s, int slot, bool back, double sampleRate, juce::AudioBuffer<float>& out)
+{
+    const auto& l = s.project.at (slot);
+    const float master = juce::Decibels::decibelsToGain (s.project.master, -60.0f);
+    if (l.loop)
+    {
+        const auto& loop = s.loops[(size_t) slot];
+        if (loop == nullptr) return false;
+        out.makeCopyOf (loop->audio);
+        if (back) out.reverse (0, out.getNumSamples());
+        float left, right;
+        setPan (l.volume, l.pan, master, left, right);
+        out.applyGain (0, 0, out.getNumSamples(), left);
+        out.applyGain (1, 0, out.getNumSamples(), right);
+        return true;
+    }
+    const int n = (int) std::ceil (shotSeconds (s, slot) * sampleRate);
+    if (n < 2) return false;
+    out.setSize (2, n);
     out.clear();
     Engine e;
     e.prepare (sampleRate);
-    for (int i = 0; i < total;)
+    e.playOnce (s, slot, back);
+    for (int i = 0; i < n; i += 512)
     {
-        const int n = juce::jmin (512, total - i);
-        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, n);
-        e.process (part, n, copy, { true, i * bpm / 60.0 / sampleRate, bpm });
-        i += n;
+        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, juce::jmin (512, n - i));
+        e.process (part, part.getNumSamples(), s, {});
     }
-    out.applyGain (juce::Decibels::decibelsToGain (copy.project.master, -60.0f));
-    const int fade = juce::jmin (total, (int) (sampleRate * 0.003));
-    out.applyGainRamp (total - fade, fade, 1.0f, 0.0f);
-    return out.getMagnitude (0, total) > 0.0f;
+    out.applyGain (master);
+    return true;
 }
 
 bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sampleRate)

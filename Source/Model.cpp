@@ -13,32 +13,124 @@ Project Project::createDefault()
     return p;
 }
 
+static juce::ValueTree soundToTree (const Lane& l, const char* type)
+{
+    juce::ValueTree c (type);
+    c.setProperty ("kind", juce::String (kindName (l.kind)), nullptr);
+    c.setProperty ("path", l.path, nullptr);
+    c.setProperty ("loop", l.loop, nullptr);
+    c.setProperty ("loopSteps", l.loopSteps, nullptr);
+    c.setProperty ("volume", l.volume, nullptr);
+    c.setProperty ("pan", l.pan, nullptr);
+    c.setProperty ("pitch", l.pitch, nullptr);
+    c.setProperty ("start", l.start, nullptr);
+    c.setProperty ("length", l.length, nullptr);
+    c.setProperty ("reverse", l.reverse, nullptr);
+    c.setProperty ("mute", l.mute, nullptr);
+    c.setProperty ("solo", l.solo, nullptr);
+    c.setProperty ("lock", l.lock, nullptr);
+    return c;
+}
+
+static Lane soundFromTree (const juce::ValueTree& c)
+{
+    Lane l;
+    for (int k = 0; k < numKinds; ++k)
+        if (c["kind"].toString() == kindName ((Kind) k)) l.kind = (Kind) k;
+    l.path = c["path"].toString();
+    l.loop = c["loop"];
+    l.loopSteps = juce::jlimit (0, 1024, (int) c["loopSteps"]);
+    l.volume = juce::jlimit (-60.0f, 12.0f, (float) c["volume"]);
+    l.pan = juce::jlimit (-1.0f, 1.0f, (float) c["pan"]);
+    l.pitch = juce::jlimit (-24.0f, 24.0f, (float) c["pitch"]);
+    l.start = juce::jlimit (0.0f, 0.95f, (float) c["start"]);
+    l.length = juce::jlimit (0.0f, 1.0f, (float) c.getProperty ("length", 1.0f));
+    l.reverse = c["reverse"]; l.mute = c["mute"]; l.solo = c["solo"]; l.lock = c["lock"];
+    return l;
+}
+
+std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length)
+{
+    std::array<Cut, fillCells> out {};
+    if (! loop) { out[(size_t) (fillCells - length)] = { 100, 1, 0, false }; return out; }
+    for (int i = 0; i < fillCells; ++i)
+        if (const int part = loopSteps - fillCells + i; part >= 0) out[(size_t) i] = { 100, 1, (juce::int16) part, false };
+    return out;
+}
+
+void chopRandom (Fill& f, int layer, int loopSteps, juce::Random& r)
+{
+    auto& l = f.layers[(size_t) layer];
+    const auto before = l.cuts;
+    const auto plain = plainCuts (true, loopSteps, f.length);
+    const int first = f.firstCell();
+    for (int tries = 0; tries < 8 && l.cuts == before; ++tries)
+    {
+        if (! l.sound.loop)                                     // hits, denser towards the end
+        {
+            for (int c = first; c < fillCells; ++c)
+            {
+                const float along = (float) (c - first) / (float) f.length;
+                const bool strong = c % 4 == 0;
+                l.cuts[(size_t) c] = r.nextFloat() < (strong ? 0.75f : 0.2f + 0.45f * along)
+                                       ? Cut { (juce::uint8) (strong ? 110 : 60 + r.nextInt (45)), (juce::uint8) (r.nextFloat() < 0.25f * along ? 2 : 1), 0, false } : Cut {};
+            }
+            continue;
+        }
+        // Eighths change places, so it stays a rhythm. On the beat there is always a part from a beat.
+        const int from = juce::jmax (0, loopSteps - f.length) & ~3, parts = juce::jmax (1, (loopSteps - from) / 4);
+        for (int c = first; c < fillCells; c += 2)
+        {
+            const float x = r.nextFloat();
+            const int other = from + 4 * r.nextInt (parts) + c % 4;
+            const int here = x < 0.4f && plain[(size_t) c].vel > 0 ? plain[(size_t) c].part : juce::jmin (other, loopSteps - 1);
+            Cut a { 100, 1, (juce::int16) here, false }, b { 100, 1, (juce::int16) ((here + 1) % loopSteps), false };
+            if (x > 0.6f && x < 0.8f) b = a;                                    // the same part twice
+            else if (x >= 0.8f && x < 0.92f) { b = a; b.roll = (juce::uint8) (r.nextBool() ? 2 : 3); }
+            else if (x >= 0.92f) { a.back = b.back = true; std::swap (a.part, b.part); }
+            l.cuts[(size_t) c] = a;
+            l.cuts[(size_t) c + 1] = b;
+        }
+    }
+}
+
+void chopStutter (Fill& f, int layer, int loopSteps)
+{
+    auto& l = f.layers[(size_t) layer];
+    const int first = f.firstCell(), n = f.length;
+    const auto plain = plainCuts (true, loopSteps, n);
+    for (int i = 0; i < n; ++i)
+    {
+        auto& c = l.cuts[(size_t) (first + i)];
+        if (l.sound.loop)
+        {
+            // first half as recorded, then the part at the middle: every 8th, every 16th, twice per 16th
+            if (i < n / 2) { c = plain[(size_t) (first + i)]; continue; }
+            const auto part = (juce::int16) (juce::jmax (0, loopSteps - n / 2) & ~1);
+            const bool second = i < n * 3 / 4 && i % 2 == 1;
+            c = { 100, (juce::uint8) (i >= n * 7 / 8 ? 2 : 1), (juce::int16) ((part + (second ? 1 : 0)) % loopSteps), false };
+        }
+        else
+        {
+            const bool on = i < n / 2 ? i % 4 == 0 : i < n * 3 / 4 ? i % 2 == 0 : true;
+            c = on ? Cut { (juce::uint8) (60 + 60 * i / n), (juce::uint8) (i >= n * 7 / 8 ? 2 : 1), 0, false } : Cut {};
+        }
+    }
+}
+
 juce::ValueTree Project::toTree() const
 {
     juce::ValueTree t ("SpliceDrumPad");
     t.setProperty ("version", 1, nullptr);
     t.setProperty ("current", current, nullptr);
+    t.setProperty ("currentFill", currentFill, nullptr);
     t.setProperty ("swing", swing, nullptr);
     t.setProperty ("master", master, nullptr);
     t.setProperty ("bpm", bpm, nullptr);
     t.setProperty ("followHost", followHost, nullptr);
     for (auto& l : lanes)
     {
-        juce::ValueTree c ("Lane");
-        c.setProperty ("kind", juce::String (kindName (l.kind)), nullptr);
-        c.setProperty ("path", l.path, nullptr);
-        c.setProperty ("loop", l.loop, nullptr);
-        c.setProperty ("loopSteps", l.loopSteps, nullptr);
-        c.setProperty ("volume", l.volume, nullptr);
-        c.setProperty ("pan", l.pan, nullptr);
-        c.setProperty ("pitch", l.pitch, nullptr);
-        c.setProperty ("start", l.start, nullptr);
-        c.setProperty ("length", l.length, nullptr);
-        c.setProperty ("reverse", l.reverse, nullptr);
-        c.setProperty ("mute", l.mute, nullptr);
-        c.setProperty ("solo", l.solo, nullptr);
-        c.setProperty ("lock", l.lock, nullptr);
-        t.appendChild (c, nullptr);
+        t.appendChild (soundToTree (l, "Lane"), nullptr);
     }
     for (int i = 0; i < numPatterns; ++i)
     {
@@ -54,6 +146,26 @@ juce::ValueTree Project::toTree() const
         }
         t.appendChild (c, nullptr);
     }
+    for (int i = 0; i < numFills; ++i)
+    {
+        auto& f = fills[(size_t) i];
+        juce::ValueTree c ("Fill");
+        c.setProperty ("on", f.on, nullptr);
+        c.setProperty ("stopDrums", f.stopDrums, nullptr);
+        c.setProperty ("every", f.every, nullptr);
+        c.setProperty ("length", f.length, nullptr);
+        for (auto& l : f.layers)
+        {
+            auto y = soundToTree (l.sound, "Layer");
+            juce::String s;                                     // seven hex digits per cell: velocity, roll, backwards, part
+            for (auto& x : l.cuts)
+                s << juce::String::toHexString ((int) x.vel).paddedLeft ('0', 2) << juce::String::toHexString ((int) x.roll)
+                  << (x.back ? "1" : "0") << juce::String::toHexString ((int) x.part).paddedLeft ('0', 3);
+            y.setProperty ("cuts", s, nullptr);
+            c.appendChild (y, nullptr);
+        }
+        t.appendChild (c, nullptr);
+    }
     return t;
 }
 
@@ -62,28 +174,17 @@ Project Project::fromTree (const juce::ValueTree& t)
     if (! t.hasType ("SpliceDrumPad")) return createDefault();
     Project p;
     p.current = juce::jlimit (0, numPatterns - 1, (int) t["current"]);
+    p.currentFill = juce::jlimit (0, numFills - 1, (int) t["currentFill"]);
     p.swing = juce::jlimit (0.0f, 1.0f, (float) t["swing"]);
     p.master = juce::jlimit (-60.0f, 12.0f, (float) t["master"]);
     p.bpm = juce::jlimit (30.0, 400.0, (double) t.getProperty ("bpm", 176.0));
     p.followHost = t.getProperty ("followHost", true);
-    int pat = 0;
+    int pat = 0, nextFill = 0;
     for (auto c : t)
     {
         if (c.hasType ("Lane") && (int) p.lanes.size() < maxLanes)
         {
-            Lane l;
-            for (int k = 0; k < numKinds; ++k)
-                if (c["kind"].toString() == kindName ((Kind) k)) l.kind = (Kind) k;
-            l.path = c["path"].toString();
-            l.loop = c["loop"];
-            l.loopSteps = juce::jlimit (0, 1024, (int) c["loopSteps"]);
-            l.volume = juce::jlimit (-60.0f, 12.0f, (float) c["volume"]);
-            l.pan = juce::jlimit (-1.0f, 1.0f, (float) c["pan"]);
-            l.pitch = juce::jlimit (-24.0f, 24.0f, (float) c["pitch"]);
-            l.start = juce::jlimit (0.0f, 0.95f, (float) c["start"]);
-            l.length = juce::jlimit (0.0f, 1.0f, (float) c.getProperty ("length", 1.0f));
-            l.reverse = c["reverse"]; l.mute = c["mute"]; l.solo = c["solo"]; l.lock = c["lock"];
-            p.lanes.push_back (l);
+            p.lanes.push_back (soundFromTree (c));
         }
         else if (c.hasType ("Pattern") && pat < numPatterns)
         {
@@ -97,6 +198,27 @@ Project Project::fromTree (const juce::ValueTree& t)
                 {
                     q.steps[l][(size_t) i].vel  = (juce::uint8) juce::jlimit (0, 127, s.substring (i * 3, i * 3 + 2).getHexValue32());
                     q.steps[l][(size_t) i].roll = (juce::uint8) juce::jlimit (1, 8, s.substring (i * 3 + 2, i * 3 + 3).getHexValue32());
+                }
+            }
+        }
+        else if (c.hasType ("Fill") && nextFill < numFills)
+        {
+            auto& f = p.fills[(size_t) nextFill++];
+            f.on = c["on"];
+            f.stopDrums = c.getProperty ("stopDrums", true);
+            const int every = c["every"], length = c["length"];
+            for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;
+            for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
+            f.length = juce::jmin (f.length, f.every * 16);
+            for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
+            {
+                auto& l = f.layers[(size_t) i];
+                l.sound = soundFromTree (c.getChild (i));
+                const auto s = c.getChild (i)["cuts"].toString();
+                for (int k = 0; k < fillCells && k * 7 + 6 < s.length(); ++k)
+                {
+                    auto hex = [&] (int from, int n) { return s.substring (k * 7 + from, k * 7 + from + n).getHexValue32(); };
+                    l.cuts[(size_t) k] = { (juce::uint8) juce::jlimit (0, 127, hex (0, 2)), (juce::uint8) juce::jlimit (1, 8, hex (2, 1)), (juce::int16) hex (4, 3), hex (3, 1) != 0 };
                 }
             }
         }

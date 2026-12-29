@@ -191,6 +191,148 @@ int main (int argc, char** argv)
     check (info (kick).favourite && Library (work.getChildFile ("test.settings")).isFavourite (kick.getFullPathName()) == false, "favourite is set");
 
     {
+        // ---- fill: place, layers, cuts ----
+        const auto phrase = put (root, "B/fills/b_drum_fill_176.wav", loopSound (44100, 176, 16, { 0, 2, 5, 8, 11, 12, 14 }), 44100);
+        lib.rescan();
+        for (int i = 0; i < 200 && (lib.isScanning() || lib.find (phrase.getFullPathName()) == nullptr); ++i) pump (20);
+        const double bpm = 176.0, st = 15.0 / bpm * sr;
+        const int f0 = firstLayer;
+        auto at = [&] (const juce::AudioBuffer<float>& b, std::vector<double> want, const juce::String& what)
+        {
+            const auto on = onsets (b, sr);
+            bool ok = on.size() == (int) want.size();
+            for (int i = 0; ok && i < on.size(); ++i) ok = std::abs (on[i] - want[(size_t) i] * st) < sr * 0.0035;
+            juce::String got; for (auto x : on) got << juce::String (x / st, 2) << " ";
+            check (ok, what + (ok ? juce::String() : ": " + got));
+        };
+        SpliceDrumPadProcessor p (&lib);
+        p.setTempo (bpm);
+        p.setLaneSample (0, info (kick));
+        p.edit ([] (Project& q) { for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); for (int s = 0; s < 32; s += 4) q.pattern().steps[0][(size_t) s] = { 127, 1 }; q.fill().every = 2; });
+        p.setLaneSample (f0, info (phrase));
+        const auto& f = p.project().fill();
+        check (f.on && f.length == 16 && f.layers[0].cuts[16].part == 0 && f.layers[0].cuts[31].part == 15 && p.project().at (f0).loop, "the first fill sample sets the length and switches the fill on");
+        p.prepareToPlay (sr, 512);
+        at (play (p, sr, bpm, 0.0, 34 * st / sr), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32 }, "the fill takes the last bar of two, the drums come back on the bar line");
+        p.edit ([] (Project& q) { q.fill().stopDrums = false; });
+        at (play (p, sr, bpm, 4.0, 16 * st / sr), { 0, 2, 4, 5, 8, 11, 12, 14 }, "drums underneath");
+        p.edit ([] (Project& q) { q.fill().stopDrums = true; q.fill().length = 8; });
+        at (play (p, sr, bpm, 4.0, 17 * st / sr), { 0, 4, 8, 11, 12, 14, 16 }, "a shorter fill keeps the end of the sample on the bar line");
+        p.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; for (auto& x : c) x = {}; c[24] = { 100, 1, 8, false }; c[26] = { 100, 1, 8, false }; c[28] = { 100, 2, 0, false }; c[30] = { 100, 4, 0, false }; });
+        {
+            const auto b = play (p, sr, bpm, 6.0, 8 * st / sr);
+            const auto on = onsets (b, sr);
+            // (four in one 16th are closer together than onsets() can tell apart)
+            check (on.size() >= 4 && std::abs (on[0]) < 200 && std::abs (on[1] - 2 * st) < 200 && std::abs (on[2] - 4 * st) < 200, "parts can be repeated and moved");
+        }
+        p.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; for (auto& x : c) x = {}; c[28] = { 127, 1, 8, false }; });
+        const auto forward = play (p, sr, bpm, 7.0, st / sr);
+        p.edit ([] (Project& q) { q.fill().layers[0].cuts[28].back = true; });
+        auto backward = play (p, sr, bpm, 7.0, st / sr);
+        {
+            const int n = backward.getNumSamples();
+            auto half = [n] (const juce::AudioBuffer<float>& b, bool second) { return b.getRMSLevel (0, second ? n / 2 : 0, n / 2); };
+            check (half (forward, false) > 3 * half (forward, true) && half (backward, true) > 3 * half (backward, false), "a part backwards");
+        }
+        // layers
+        p.edit ([] (Project& q) { q.fill().layers[0].cuts = plainCuts (true, 16, 8); });
+        p.setLaneSample (f0 + 1, info (snare));
+        check (! p.project().at (f0 + 1).loop && f.layers[1].cuts[24].vel > 0 && f.layers[1].cuts[25].vel == 0, "a one-shot plays once, at the start of the fill");
+        juce::AudioBuffer<float> all, a, b;
+        renderFill (*p.getSnapshot(), bpm, sr, -1, all); renderFill (*p.getSnapshot(), bpm, sr, 0, a); renderFill (*p.getSnapshot(), bpm, sr, 1, b);
+        for (int c = 0; c < 2; ++c) a.addFrom (c, 0, b, c, 0, b.getNumSamples());
+        check (b.getMagnitude (0, b.getNumSamples()) > 0.1f && difference (all, a) < 0.001f, "layers add up");
+        p.edit ([] (Project& q) { q.at (firstLayer).mute = true; });
+        renderFill (*p.getSnapshot(), bpm, sr, 0, a);
+        check (a.getMagnitude (0, a.getNumSamples()) == 0.0f, "a layer can be muted");
+        p.edit ([] (Project& q) { q.at (firstLayer).mute = false; });
+        // the same as single items, mixed the way a DAW would
+        auto mixItems = [&] (bool ofFill, int length)
+        {
+            juce::AudioBuffer<float> mix (2, juce::roundToInt (length * st));
+            mix.clear();
+            for (auto& t : p.exportItems (ofFill)) for (auto& it : t.items)
+            {
+                std::unique_ptr<juce::AudioFormatReader> rd (lib.formats.createReaderFor (it.file));
+                juce::AudioBuffer<float> src (2, (int) rd->lengthInSamples);
+                rd->read (&src, 0, src.getNumSamples(), 0, true, true);
+                const int from = juce::roundToInt (it.qn * 4 * st), n = juce::roundToInt (it.seconds * sr), off = juce::roundToInt (it.offset * sr);
+                for (int k = 0; k < n && from + k < mix.getNumSamples(); ++k)
+                    for (int c = 0; c < 2; ++c) if (it.loop || off + k < src.getNumSamples()) mix.addSample (c, from + k, src.getSample (c, (off + k) % src.getNumSamples()) * it.gain * (it.loop ? juce::jmin (1.0f, (float) k / (0.0015f * (float) sr)) : 1.0f));
+            }
+            return mix;
+        };
+        auto sameSound = [] (const juce::AudioBuffer<float>& x, const juce::AudioBuffer<float>& y, int hop = 480)
+        {
+            float worst = 0;
+            for (int i = 0; i + hop <= juce::jmin (x.getNumSamples(), y.getNumSamples()); i += hop) worst = juce::jmax (worst, std::abs (x.getRMSLevel (0, i, hop) - y.getRMSLevel (0, i, hop)));
+            return worst;
+        };
+        p.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c = plainCuts (true, 16, 8); c[26] = c[25]; c[28].roll = 4; c[29].back = true; c[31].part = 2; c[30].vel = 60; });
+        renderFill (*p.getSnapshot(), bpm, sr, -1, all);
+        // (each layer alone: the test sounds are the same noise, together one sample more or less changes the level)
+        float diff = 0;
+        for (int l : { 1, 0 })
+        {
+            p.edit ([l] (Project& q) { q.at (firstLayer + l).mute = true; q.at (firstLayer + 1 - l).mute = false; });
+            renderFill (*p.getSnapshot(), bpm, sr, -1, all);
+            diff = juce::jmax (diff, sameSound (mixItems (true, 8), all));
+        }
+        p.edit ([] (Project& q) { q.at (firstLayer).mute = q.at (firstLayer + 1).mute = false; });
+        check (diff < 0.05f, "fill as items sounds the same (level differs by at most " + juce::String (diff, 3) + ")");
+        {
+            const auto t = p.exportItems (true);
+            check (t.size() == 2 && t[1].items.size() == 1 && t[0].items.size() == 10, "a track per layer, an item per cut (" + juce::String ((int) t[0].items.size()) + ")");
+        }
+        p.setLaneSample (6, info (loop));
+        p.setLaneSample (1, info (snare));
+        p.edit ([] (Project& q)
+        {
+            q.lanes[1].length = secondsToLength (0.2); q.lanes[1].pan = 0.3f; q.lanes[1].volume = -3.0f; q.lanes[1].pitch = 2.0f; q.swing = 0.5f;
+            for (int i : { 4, 5, 12, 20, 28 }) q.pattern().steps[1][(size_t) i] = { 100, (juce::uint8) (i == 12 ? 3 : 1) };
+            q.pattern().steps[6][9] = {}; q.pattern().steps[6][20].vel = 60;
+        });
+        renderPattern (*p.getSnapshot(), bpm, sr, -1, all);
+        diff = sameSound (mixItems (false, 32), all);
+        {
+            const auto t = p.exportItems (false);
+            check (t.size() == 3 && t[0].items.size() == 8 && t[1].items.size() == 7 && t[2].items.size() == 4, "a track per lane, an item per hit, loops only cut where steps are missing or differ");
+        }
+        check (diff < 0.03f, "pattern as items sounds the same (level differs by at most " + juce::String (diff, 3) + ")");
+        p.edit ([] (Project& q) { q.swing = 0; q.lanes[1].path.clear(); q.lanes[6].path.clear(); q.fill().layers[0].cuts = plainCuts (true, 16, 8); });
+        // the pattern as MIDI in the track
+        p.edit ([] (Project& q) { q.followHost = false; q.at (firstLayer + 1).mute = true; });
+        juce::MidiMessageSequence midi;
+        for (int s = 0; s <= 32; s += 4) midi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), s * 240 - (s == 32 ? 1 : 0));
+        at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 27, 28, 30, 32 }, "the fill also replaces drums that come in as MIDI");
+        p.edit ([] (Project& q) { q.fill().on = false; });
+        at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 28, 32 }, "switched off, everything is as before");
+        // ready-made cuts
+        for (int len : { 4, 8, 16, 32 })
+        {
+            p.edit ([len] (Project& q) { q.fill().length = len; });
+            bool ok = true;
+            for (int l : { 0, 1 }) for (auto how : { SpliceDrumPadProcessor::Chop::random, SpliceDrumPadProcessor::Chop::stutter, SpliceDrumPadProcessor::Chop::random })
+            {
+                const auto before = f.layers[(size_t) l].cuts;
+                p.chop (l, how);
+                int used = 0;
+                for (int c = f.firstCell(); c < fillCells; ++c) { const auto& x = f.layers[(size_t) l].cuts[(size_t) c]; used += x.vel > 0 ? 1 : 0; ok = ok && x.part >= 0 && x.part < 16; }
+                ok = ok && used > 0 && ! (f.layers[(size_t) l].cuts == before);
+            }
+            check (ok, "random cuts and stutter, " + juce::String (len) + " cells");
+        }
+        const auto cuts = f.layers[0].cuts;
+        p.setLaneSample (f0, info (loop));
+        check (f.layers[0].cuts == cuts, "cuts made by hand stay with another sound");
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        SpliceDrumPadProcessor q (&lib); q.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (q.project().toTree().isEquivalentTo (p.project().toTree()) && q.project().fill().layers[0].cuts == cuts && ! q.project().fill().on, "fills are saved with the project");
+        while (p.canUndo()) p.undo();
+        check (p.project().fill().empty(), "undo");
+    }
+
+    {
         // ---- timing of one-shots, DAW starts in the middle, odd block sizes ----
         SpliceDrumPadProcessor p (&lib);
         p.setLaneSample (0, info (kick));
@@ -511,6 +653,33 @@ int main (int argc, char** argv)
         const auto was = p.project().lanes[1].path;
         e->browser.step (e->browser.list.getSelectedRow() > 0 ? -1 : 1);
         check (p.project().lanes[1].path != was, "stepping through the list changes the sound");
+        // ---- the Fill page ----
+        {
+            const auto lanePath = p.project().lanes[1].path;
+            e->fillTab.onClick();
+            check (e->inFill() && isLayer (e->selected) && ! e->grid.isVisible(), "Fill page opens");
+            auto pick = [&] (int layer, const juce::String& name)
+            {
+                click (e->fill, e->fill.row (layer).withWidth (60).getCentre().toFloat());
+                for (auto& s2 : p.library.items()) if (s2.file.getFileName().containsIgnoreCase (name)) { const auto copy = s2; e->useSample (copy, e->selected); return; }
+            };
+            pick (0, "fill"); pick (1, "snare"); pick (2, "loop");
+            check (! p.project().fill().layers[0].sound.path.isEmpty() && ! p.project().fill().layers[1].sound.path.isEmpty() && p.project().lanes[1].path == lanePath, "sounds go to the layers, not to the lanes");
+            p.chop (0, SpliceDrumPadProcessor::Chop::random);
+            p.chop (2, SpliceDrumPadProcessor::Chop::stutter);
+            click (e->fill, e->fill.cell (0, 28).getCentre());
+            check (e->fill.current == 28 && e->selected == firstLayer, "a cell can be selected");
+            click (e->detail, { (float) e->detail.wave.getX() + e->detail.wave.getWidth() * 0.01f + 4.0f, (float) e->detail.wave.getCentreY() });
+            check (p.project().fill().layers[0].cuts[28].part == 0, "a click on the waveform chooses the part");
+            p.edit ([] (Project& q) { q.fill().layers[0].cuts[29].roll = 3; q.fill().layers[0].cuts[30].back = true; });
+            pump (100);
+            shoot (juce::String (argv[2]).replace (".png", "-fill.png"));
+            e->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+            check (p.project().fill().layers[0].cuts[28].vel == 0, "Delete silences the cell");
+            e->drumsTab.onClick();
+            check (! e->inFill() && e->selected == 1, "back to the drums");
+            p.edit ([] (Project& q) { q.fills = {}; });
+        }
         // ---- presets, the way the buttons use them ----
         p.presets.folder = work.getChildFile ("presets");
         p.presets.folder.deleteRecursively();

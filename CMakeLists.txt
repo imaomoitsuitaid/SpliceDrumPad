@@ -34,7 +34,7 @@ juce_add_plugin(SpliceDrumPad
     VST3_CATEGORIES Instrument Drum
     FORMATS VST3 Standalone)
 
-target_sources(SpliceDrumPad PRIVATE Source/Model.cpp Source/Presets.cpp Source/Library.cpp Source/Engine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+target_sources(SpliceDrumPad PRIVATE Source/Model.cpp Source/Presets.cpp Source/Library.cpp Source/Engine.cpp Source/ReaperHost.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
     Source/UpdateChecker.cpp HotReload/HotReloadCore.cpp)
 
 target_compile_definitions(SpliceDrumPad PUBLIC

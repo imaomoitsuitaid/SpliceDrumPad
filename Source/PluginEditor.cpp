@@ -6,12 +6,6 @@ namespace C
                        text { 0xffe4e6ea }, dim { 0xff8d939e }, error { 0xffe07a6a }, loop { 0xffa98ee6 };
 }
 
-static juce::Colour kindColour (Kind k)
-{
-    static const juce::uint32 c[] = { 0xffe0705f, 0xffe6a552, 0xffe8cf5c, 0xff6fc276, 0xff57c0a8, 0xff58b4d6, 0xff6c93e8, 0xff9f85e6, 0xffd879b8, 0xffb58ad8, 0xffe58a94, 0xff93a4b8, 0xff8d939e };
-    return juce::Colour (c[(int) k]);
-}
-
 static juce::Font font (float size, bool bold = false) { return juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain); }
 
 static juce::String niceName (const juce::String& path)
@@ -25,6 +19,13 @@ static void drawStar (juce::Graphics& g, juce::Rectangle<float> r, bool on)
     p.addStar (r.getCentre(), 5, r.getWidth() * 0.22f, r.getWidth() * 0.5f, 0.0f);
     if (on) { g.setColour (C::warm); g.fillPath (p); }
     else    { g.setColour (C::dim.withAlpha (0.55f)); g.strokePath (p, juce::PathStrokeType (1.2f)); }
+}
+
+static void drawDice (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    const auto d = r.withSizeKeepingCentre (12.0f, 12.0f);
+    g.drawRoundedRectangle (d, 2.5f, 1.2f);
+    for (auto o : { -3.0f, 0.0f, 3.0f }) g.fillEllipse (d.getCentreX() + o - 1.1f, d.getCentreY() + o - 1.1f, 2.2f, 2.2f);
 }
 
 // ---- look -------------------------------------------------------------------
@@ -503,12 +504,7 @@ void SpliceDrumPadEditor::Grid::paint (juce::Graphics& g)
             g.setColour (on ? (z == lock ? C::warm : z == mute ? C::error : C::accent) : C::panelHi);
             g.fillRoundedRectangle (b, 4.0f);
             g.setColour (on ? C::bg : l.lock && z == dice ? C::dim.withAlpha (0.35f) : C::text.withAlpha (0.8f));
-            if (z == dice)
-            {
-                const auto d = b.withSizeKeepingCentre (12.0f, 12.0f);
-                g.drawRoundedRectangle (d, 2.5f, 1.2f);
-                for (auto o : { -3.0f, 0.0f, 3.0f }) g.fillEllipse (d.getCentreX() + o - 1.1f, d.getCentreY() + o - 1.1f, 2.2f, 2.2f);
-            }
+            if (z == dice) drawDice (g, b);
             else if (z == lock)
             {
                 const auto c = b.getCentre();
@@ -718,6 +714,434 @@ void SpliceDrumPadEditor::Grid::laneMenu (int lane)
     });
 }
 
+// ---- fill -------------------------------------------------------------------
+SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
+{
+    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &stopDrums, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter,
+                                (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel }) addAndMakeVisible (c);
+    for (int i = 0; i < numFills; ++i)
+    {
+        auto* b = fills.add (new juce::TextButton ("Fill " + juce::String (i + 1)));
+        addAndMakeVisible (b);
+        b->setTooltip ("Shift + click: copy the current fill here");
+        b->onClick = [this, i]
+        {
+            const bool copy = juce::ModifierKeys::getCurrentModifiers().isShiftDown();
+            ed.proc.edit ([&] (Project& p) { if (copy) p.fills[(size_t) i] = p.fill(); p.currentFill = i; });
+            current = -1;
+            ed.browser.refresh();
+        };
+    }
+    for (int bars : { 1, 2, 4, 8, 16 })
+    {
+        auto* b = every.add (new juce::TextButton (juce::String (bars)));
+        addAndMakeVisible (b);
+        b->setTooltip ("The fill ends on every " + (bars == 1 ? juce::String() : bars == 2 ? juce::String ("2nd ") : juce::String (bars) + "th ") + "bar line, counted from the start of the song");
+        b->onClick = [this, bars] { ed.proc.edit ([&] (Project& p) { p.fill().every = bars; p.fill().length = juce::jmin (p.fill().length, bars * 16); }); };
+    }
+    for (int n : { 4, 8, 16, 32 })
+    {
+        auto* b = lengths.add (new juce::TextButton (n == 4 ? "1 beat" : n == 8 ? "2 beats" : n == 16 ? "1 bar" : "2 bars"));
+        addAndMakeVisible (b);
+        b->onClick = [this, n]
+        {
+            ed.proc.edit ([&] (Project& p)
+            {
+                auto& f = p.fill();
+                const int old = f.length;
+                f.length = juce::jmin (n, f.every * 16);
+                // an uncut one-shot stays at the start of the fill
+                for (auto& l : f.layers) if (! l.sound.loop && l.cuts == plainCuts (false, 16, old)) l.cuts = plainCuts (false, 16, f.length);
+            });
+            if (current < ed.proc.project().fill().firstCell()) { current = -1; ed.detail.repaint(); }
+            if (n > ed.proc.project().fill().length) ed.message ("2 bars need \"every 2\" or more");
+        };
+    }
+    on.setTooltip ("On: the fill plays whenever the DAW plays, also when the pattern is in the track as MIDI");
+    on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().on = b; }); };
+    stopDrums.setTooltip ("Off: the pattern goes on underneath");
+    stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
+    everyLabel.setText ("every", juce::dontSendNotification);
+    barsLabel.setText ("bars", juce::dontSendNotification);
+    lengthLabel.setText ("Length", juce::dontSendNotification);
+    for (auto* l : { &everyLabel, &barsLabel, &lengthLabel }) l->setFont (font (12.5f));
+    plain.setTooltip ("The selected layer as it was recorded");
+    random.setTooltip ("Cuts the selected layer up and puts the parts in a new order. Every click is different.");
+    stutter.setTooltip ("Repeats that get faster towards the bar line");
+    random.setColour (juce::TextButton::buttonColourId, C::accent.darker (0.45f));
+    auto chop = [this] (SpliceDrumPadProcessor::Chop how)
+    {
+        if (ed.laneCopy().path.isEmpty()) { ed.message ("Pick a sound for this layer first"); return; }
+        ed.proc.chop (layer(), how);
+        if (! ed.isPlaying()) ed.proc.setFreeRun (true, true);
+    };
+    plain.onClick = [chop] { chop (SpliceDrumPadProcessor::Chop::plain); };
+    random.onClick = [chop] { chop (SpliceDrumPadProcessor::Chop::random); };
+    stutter.onClick = [chop] { chop (SpliceDrumPadProcessor::Chop::stutter); };
+}
+
+void SpliceDrumPadEditor::FillView::refresh()
+{
+    const auto& p = ed.proc.project();
+    const auto& f = p.fill();
+    for (int i = 0; i < numFills; ++i)
+    {
+        fills[i]->setToggleState (i == p.currentFill, juce::dontSendNotification);
+        fills[i]->setColour (juce::TextButton::textColourOffId, p.fills[(size_t) i].empty() ? C::dim.withAlpha (0.7f) : C::text);
+    }
+    for (int i = 0; i < every.size(); ++i) every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification);
+    for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
+    on.setToggleState (f.on, juce::dontSendNotification);
+    stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
+    const auto snap = ed.proc.getSnapshot();
+    for (int i = 0; i < maxLayers; ++i)
+    {
+        auto& pk = peaks[(size_t) i];
+        const auto loop = snap->loops[(size_t) (firstLayer + i)];
+        if (pk.of == loop) continue;
+        pk = { loop, {} };
+        if (loop == nullptr) continue;
+        const int n = loop->steps * peaksPerStep;
+        const float top = juce::jmax (0.001f, loop->audio.getMagnitude (0, loop->audio.getNumSamples()));
+        for (int k = 0; k < n; ++k)
+        {
+            const int a = (int) ((juce::int64) loop->audio.getNumSamples() * k / n), b = (int) ((juce::int64) loop->audio.getNumSamples() * (k + 1) / n);
+            pk.values.push_back (loop->audio.getMagnitude (a, juce::jmax (1, b - a)) / top);
+        }
+    }
+    repaint();
+}
+
+void SpliceDrumPadEditor::FillView::resized()
+{
+    auto r = getLocalBounds().reduced (10, 6);
+    auto a = r.removeFromTop (26);
+    for (auto* b : fills) { b->setBounds (a.removeFromLeft (52)); a.removeFromLeft (3); }
+    a.removeFromLeft (14);
+    on.setBounds (a.removeFromLeft (112));
+    everyLabel.setBounds (a.removeFromLeft (44));
+    for (auto* b : every) { b->setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); }
+    barsLabel.setBounds (a.removeFromLeft (44));
+    r.removeFromTop (5);
+    a = r.removeFromTop (26);
+    lengthLabel.setBounds (a.removeFromLeft (50));
+    for (auto* b : lengths) { b->setBounds (a.removeFromLeft (62)); a.removeFromLeft (3); }
+    a.removeFromLeft (14);
+    stopDrums.setBounds (a.removeFromLeft (210));
+    a = r.removeFromBottom (24).withTrimmedLeft (headWidth - 10);
+    plain.setBounds (a.removeFromLeft (76)); a.removeFromLeft (4);
+    random.setBounds (a.removeFromLeft (110)); a.removeFromLeft (4);
+    stutter.setBounds (a.removeFromLeft (80));
+}
+
+juce::Rectangle<int> SpliceDrumPadEditor::FillView::row (int l) const
+{
+    const int top = headerHeight + rulerHeight, h = juce::jlimit (36, 84, (getHeight() - top - footerHeight - 4) / maxLayers);
+    return { 0, top + l * h, getWidth(), h };
+}
+
+juce::Rectangle<int> SpliceDrumPadEditor::FillView::icon (int l, Zone z) const
+{
+    const int i = z == solo ? 0 : z == mute ? 1 : z == dice ? 2 : 3, w = 21;
+    return juce::Rectangle<int> (0, 0, w, 20).withCentre ({ headWidth - 20 - i * (w + 3), row (l).getCentreY() });
+}
+
+juce::Rectangle<float> SpliceDrumPadEditor::FillView::cell (int l, int c) const
+{
+    const auto& f = ed.proc.project().fill();
+    const float w = (float) (getWidth() - headWidth - 14) / (float) f.length;
+    return { (float) headWidth + (float) (c - f.firstCell()) * w, (float) row (l).getY() + 2.0f, w, (float) row (l).getHeight() - 4.0f };
+}
+
+SpliceDrumPadEditor::FillView::Spot SpliceDrumPadEditor::FillView::find (juce::Point<int> p) const
+{
+    const auto& f = ed.proc.project().fill();
+    for (int i = 0; i < maxLayers; ++i)
+        if (row (i).contains (p))
+        {
+            for (auto z : { star, dice, mute, solo }) if (icon (i, z).expanded (1, 4).contains (p)) return { i, z, -1 };
+            if (p.x < headWidth) return { i, name, -1 };
+            return { i, cells, juce::jlimit (f.firstCell(), fillCells - 1, f.firstCell() + (int) (((float) p.x - cell (i, f.firstCell()).getX()) / cell (i, 0).getWidth())) };
+        }
+    return {};
+}
+
+Cut* SpliceDrumPadEditor::FillView::selectedCut (Project& p) const
+{
+    return isLayer (ed.selected) && current >= p.fill().firstCell() ? &p.fill().layers[(size_t) layer()].cuts[(size_t) current] : nullptr;
+}
+
+void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
+{
+    g.setColour (C::panel);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 7.0f);
+    const auto& f = ed.proc.project().fill();
+    const auto snap = ed.proc.getSnapshot();
+    const int playing = ed.proc.playingCell(), first = f.firstCell();
+    g.setFont (font (11.0f));
+    for (int c = first; c < fillCells; c += 4)
+    {
+        const int left = (fillCells - c) / 4;
+        g.setColour (C::dim);
+        g.drawText (juce::String (left) + (left == 1 ? " beat to go" : f.length > 16 ? "" : " beats to go"), cell (0, c).withY ((float) headerHeight).withHeight ((float) rulerHeight).withWidth (90.0f).translated (3.0f, 0.0f), juce::Justification::centredLeft);
+    }
+    for (int i = 0; i < maxLayers; ++i)
+    {
+        const int slot = firstLayer + i;
+        const auto& l = f.layers[(size_t) i];
+        const auto& s = l.sound;
+        const auto r = row (i);
+        const auto col = kindColour (s.kind);
+        const bool heard = snap->audible (slot), missing = ed.proc.isMissing (slot);
+        if (slot == ed.selected || i == dropLayer)
+        {
+            g.setColour (i == dropLayer ? C::warm.withAlpha (0.25f) : C::accent.withAlpha (0.16f));
+            g.fillRect (r.reduced (3, 0));
+        }
+        auto head = r.withWidth (icon (i, star).getX() - 4).withTrimmedLeft (8);
+        g.setColour (col.withAlpha (0.45f + 0.55f * light[(size_t) i]));
+        g.fillRoundedRectangle (head.removeFromLeft (5).toFloat().reduced (0.0f, 5.0f), 2.0f);
+        head.removeFromLeft (7);
+        g.setColour (heard ? C::text : C::dim);
+        g.setFont (font (13.0f, true));
+        g.drawText ("Layer " + juce::String (i + 1) + (s.path.isEmpty() || s.kind == Kind::fill ? "" : "  " + juce::String (kindName (s.kind))), head.removeFromTop (r.getHeight() / 2 + 1), juce::Justification::bottomLeft, true);
+        g.setColour (missing ? C::error : C::dim);
+        g.setFont (font (11.0f));
+        g.drawText (missing ? "File not found" : s.path.isEmpty() ? "click, then pick a sound" : niceName (s.path), head, juce::Justification::topLeft, true);
+        if (s.path.isNotEmpty()) drawStar (g, icon (i, star).toFloat().withSizeKeepingCentre (16.0f, 16.0f), ed.proc.library.isFavourite (s.path));
+        for (auto z : { dice, mute, solo })
+        {
+            const auto b = icon (i, z).toFloat();
+            const bool lit = z == mute ? s.mute : z == solo ? s.solo : false;
+            g.setColour (lit ? (z == mute ? C::error : C::accent) : C::panelHi);
+            g.fillRoundedRectangle (b, 4.0f);
+            g.setColour (lit ? C::bg : C::text.withAlpha (0.8f));
+            if (z == dice) drawDice (g, b);
+            else { g.setFont (font (12.0f, true)); g.drawText (z == mute ? "M" : "S", b, juce::Justification::centred); }
+        }
+        const auto& pk = peaks[(size_t) i];
+        const int steps = pk.of != nullptr ? pk.of->steps : 16, shift = juce::roundToInt (s.start * steps);
+        for (int c = first; c < fillCells; ++c)
+        {
+            const auto& x = l.cuts[(size_t) c];
+            const auto b = cell (i, c).reduced (juce::jmin (1.5f, cell (i, c).getWidth() * 0.06f), 1.0f);
+            g.setColour ((c / 4) % 2 == 0 ? C::panelHi : C::panelHi.darker (0.18f));
+            g.fillRoundedRectangle (b, 3.0f);
+            if (x.vel > 0 && s.path.isNotEmpty())
+            {
+                const float v = x.vel / 127.0f;
+                const auto lit = heard ? col : col.withSaturation (0.15f).darker (0.4f);
+                g.setColour (lit.withAlpha (0.22f));
+                g.fillRoundedRectangle (b, 3.0f);
+                if (s.loop && ! pk.values.empty())
+                {
+                    const float w = b.getWidth() / (float) peaksPerStep;
+                    for (int k = 0; k < peaksPerStep; ++k)
+                    {
+                        const int from = ((x.part + shift) % steps) * peaksPerStep + (x.back ? peaksPerStep - 1 - k : k);
+                        const float h = juce::jmax (0.03f, pk.values[(size_t) from]) * b.getHeight() * 0.92f;
+                        g.setColour (lit.withMultipliedBrightness (0.6f + 0.4f * v));
+                        g.fillRect (b.getX() + (float) k * w, b.getCentreY() - h * 0.5f, w + 0.3f, h);
+                    }
+                    if (b.getWidth() > 17.0f)
+                    {
+                        g.setColour (C::text.withAlpha (0.75f));
+                        g.setFont (font (9.5f));
+                        g.drawText (juce::String ((x.part + shift) % steps + 1), b.reduced (2.0f, 0.0f).removeFromTop (12.0f), juce::Justification::centredLeft);
+                    }
+                }
+                else
+                {
+                    g.setColour (lit.withMultipliedBrightness (0.75f + 0.25f * v));
+                    g.fillRoundedRectangle (b.withTrimmedTop (b.getHeight() * (1.0f - v)), 3.0f);
+                }
+                g.setColour (C::bg);
+                for (int k = 1; k < x.roll; ++k) g.fillRect (b.getX() + b.getWidth() * (float) k / (float) x.roll - 1.0f, b.getY(), 2.0f, b.getHeight());
+                if (x.back)
+                {
+                    juce::Path t;
+                    const auto q = b.withTrimmedTop (b.getHeight() - 11.0f);
+                    t.addTriangle (q.getCentreX() - 4.0f, q.getCentreY(), q.getCentreX() + 3.0f, q.getCentreY() - 4.0f, q.getCentreX() + 3.0f, q.getCentreY() + 4.0f);
+                    g.setColour (C::text);
+                    g.fillPath (t);
+                }
+            }
+            if (c == playing) { g.setColour (juce::Colours::white.withAlpha (0.28f)); g.fillRoundedRectangle (b, 3.0f); }
+            if (c == current && slot == ed.selected) { g.setColour (C::warm); g.drawRoundedRectangle (b.expanded (0.5f), 3.0f, 1.8f); }
+        }
+    }
+    // the bar line everything leads to
+    const float x = cell (0, fillCells - 1).getRight() + 3.0f;
+    g.setColour (C::warm);
+    g.fillRect (x, (float) headerHeight + 4.0f, 2.5f, (float) (row (maxLayers - 1).getBottom() - headerHeight) - 4.0f);
+    if (f.length > 16) { g.setColour (C::dim.withAlpha (0.5f)); g.drawVerticalLine ((int) cell (0, 16).getX(), (float) headerHeight + 4.0f, (float) row (maxLayers - 1).getBottom()); }
+}
+
+void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto spot = find (e.getPosition());
+    paintLayer = -1;
+    if (spot.layer < 0) return;
+    const int slot = firstLayer + spot.layer;
+    const auto i = (size_t) spot.layer;
+    const auto l = ed.proc.project().fill().layers[i];
+    if (spot.zone == cells && l.sound.path.isNotEmpty())
+    {
+        current = spot.cell;
+        ed.selectLane (slot);
+        if (e.mods.isPopupMenu()) { cutMenu (spot.layer, spot.cell); repaint(); return; }
+        if (l.cuts[(size_t) spot.cell].vel == 0)
+        {
+            ed.proc.endGroup();
+            paintLayer = spot.layer;
+            lastPainted = spot.cell + 1;
+            mouseDrag (e);
+        }
+        ed.detail.repaint();
+        repaint();
+        if (! ed.isPlaying()) ed.proc.previewLane (slot, spot.cell);
+        return;
+    }
+    if (e.mods.isPopupMenu()) { ed.selectLane (slot); layerMenu (spot.layer); return; }
+    if (spot.zone == star) { if (l.sound.path.isNotEmpty()) ed.proc.library.toggleFavourite (l.sound.path); }
+    else if (spot.zone == mute) ed.proc.edit ([&] (Project& p) { auto& s = p.fill().layers[i].sound; s.mute = ! s.mute; });
+    else if (spot.zone == solo) ed.proc.edit ([&] (Project& p) { auto& s = p.fill().layers[i].sound; s.solo = ! s.solo; });
+    else if (spot.zone == dice)
+    {
+        ed.selectLane (slot);
+        if (ed.proc.randomise (slot, ed.browser.favourites.getToggleState(), ed.browser.dry.getToggleState()) == 0) ed.message ("No other sound of this kind to pick from", true);
+        else if (! ed.isPlaying()) ed.proc.previewLane (slot);
+        ed.browser.refresh();
+    }
+    else { ed.showPage (Page::sounds); ed.selectLane (slot); if (! ed.isPlaying()) ed.proc.previewLane (slot); }
+}
+
+void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (paintLayer < 0) return;
+    const auto spot = find ({ e.x, row (paintLayer).getCentreY() });
+    if (spot.zone != cells || spot.cell == lastPainted) return;
+    const int steps = ed.proc.loopStepsOf (firstLayer + paintLayer), a = juce::jmin (spot.cell, lastPainted), b = juce::jmax (spot.cell, lastPainted);
+    lastPainted = spot.cell;
+    ed.proc.edit ([&] (Project& p)
+    {
+        auto& l = p.fill().layers[(size_t) paintLayer];
+        const auto plainOnes = plainCuts (true, steps, p.fill().length);
+        for (int c = a; c <= juce::jmin (b, fillCells - 1); ++c)
+            if (l.cuts[(size_t) c].vel == 0 && (c != b || b == spot.cell)) l.cuts[(size_t) c] = { 100, 1, plainOnes[(size_t) c].vel > 0 ? plainOnes[(size_t) c].part : (juce::int16) (c % steps), false };
+    }, "cut");
+}
+
+void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&) { paintLayer = -1; ed.proc.endGroup(); }
+
+void SpliceDrumPadEditor::FillView::mouseDoubleClick (const juce::MouseEvent& e) { if (find (e.getPosition()).zone == cells) silence(); }
+
+void SpliceDrumPadEditor::FillView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto spot = find (e.getPosition());
+    if (spot.zone != cells || juce::exactlyEqual (w.deltaY, 0.0f)) return;
+    const auto x = ed.proc.project().fill().layers[(size_t) spot.layer].cuts[(size_t) spot.cell];
+    if (x.vel == 0) return;
+    const int v = juce::jlimit (1, 127, x.vel + (w.deltaY > 0.0f ? 6 : -6));
+    ed.proc.edit ([&] (Project& p) { p.fill().layers[(size_t) spot.layer].cuts[(size_t) spot.cell].vel = (juce::uint8) v; }, "cutwheel" + juce::String (spot.layer * 100 + spot.cell));
+    ed.message ("Strength " + juce::String (v));
+}
+
+juce::String SpliceDrumPadEditor::FillView::getTooltip()
+{
+    const auto spot = find (getMouseXYRelative());
+    switch (spot.zone)
+    {
+        case name:  return "Click: hear it and pick a sound for it.  Right-click: more";
+        case star:  return "Favorite: the same star as in the list of sounds";
+        case dice:  return "Another sound of the same kind";
+        case mute:  return "Mute";
+        case solo:  return "Solo";
+        case cells: return ed.proc.project().fill().layers[(size_t) spot.layer].sound.loop
+                             ? "Click: select, then click the waveform below to choose the part that plays here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards"
+                             : "Click: play here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards";
+        case none:  break;
+    }
+    return {};
+}
+
+void SpliceDrumPadEditor::FillView::itemDropped (const SourceDetails& d)
+{
+    const int l = find (d.localPosition).layer;
+    dropLayer = -1;
+    repaint();
+    if (auto* s = ed.proc.library.find (d.description.toString().fromFirstOccurrenceOf ("sample:", false, false)); s != nullptr && l >= 0)
+    {
+        const auto copy = *s;
+        ed.selectLane (firstLayer + l, false);
+        ed.useSample (copy, firstLayer + l);
+    }
+}
+
+void SpliceDrumPadEditor::FillView::silence()
+{
+    ed.proc.edit ([this] (Project& p) { if (auto* c = selectedCut (p)) *c = {}; });
+}
+
+void SpliceDrumPadEditor::FillView::setPart (int part)
+{
+    auto now = ed.proc.project();
+    if (selectedCut (now) == nullptr) { ed.message ("Click a cell of the fill first, then the part to play there"); return; }
+    ed.proc.edit ([&] (Project& p) { auto* c = selectedCut (p); c->part = (juce::int16) part; if (c->vel == 0) { c->vel = 100; c->roll = 1; } });
+    if (! ed.isPlaying()) ed.proc.previewLane (ed.selected, current);
+}
+
+void SpliceDrumPadEditor::FillView::cutMenu (int l, int c)
+{
+    juce::PopupMenu m;
+    const auto x = ed.proc.project().fill().layers[(size_t) l].cuts[(size_t) c];
+    const bool loop = ed.proc.project().fill().layers[(size_t) l].sound.loop;
+    m.addSectionHeader ("Repeats inside this cell");
+    for (int r : { 1, 2, 3, 4, 6, 8 }) m.addItem (r, r == 1 ? "1  (normal)" : juce::String (r), true, x.vel > 0 && x.roll == r);
+    m.addSectionHeader ("Strength");
+    for (int v : { 127, 100, 70, 40 }) m.addItem (1000 + v, v == 127 ? "Accent" : v == 100 ? "Normal" : v == 70 ? "Soft" : "Ghost", true, x.vel == v);
+    m.addSeparator();
+    m.addItem (20, "Backwards", true, x.vel > 0 && x.back);
+    if (loop) m.addItem (21, "Same part as the cell before", c > ed.proc.project().fill().firstCell());
+    m.addItem (22, "Silent", x.vel > 0);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, l, c, loop] (int r)
+    {
+        if (r == 0) return;
+        const int steps = ed.proc.loopStepsOf (firstLayer + l);
+        ed.proc.edit ([&] (Project& p)
+        {
+            auto& cuts = p.fill().layers[(size_t) l].cuts;
+            auto& s = cuts[(size_t) c];
+            if (r == 22) { s = {}; return; }
+            if (s.vel == 0) { s = plainCuts (loop, steps, p.fill().length)[(size_t) c]; s.vel = 100; }
+            if (r > 1000) s.vel = (juce::uint8) (r - 1000);
+            else if (r == 20) s.back = ! s.back;
+            else if (r == 21) s.part = cuts[(size_t) c - 1].part;
+            else s.roll = (juce::uint8) r;
+        });
+        if (r != 22 && ! ed.isPlaying()) ed.proc.previewLane (firstLayer + l, c);
+    });
+}
+
+void SpliceDrumPadEditor::FillView::layerMenu (int l)
+{
+    juce::PopupMenu m, kinds;
+    const auto s = ed.proc.project().fill().layers[(size_t) l].sound;
+    for (int k = 0; k < numKinds; ++k) kinds.addItem (100 + k, kindName ((Kind) k), true, (int) s.kind == k);
+    m.addSubMenu ("Kind (what the dice pick)", kinds);
+    m.addItem (1, "Remove sound", s.path.isNotEmpty());
+    m.addSeparator();
+    m.addItem (2, "Show file in folder", s.path.isNotEmpty());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, l] (int r)
+    {
+        const auto i = (size_t) l;
+        if (r == 0) return;
+        if (r == 2) { juce::File (ed.proc.project().fill().layers[i].sound.path).revealToUser(); return; }
+        ed.proc.edit ([&] (Project& p) { if (r == 1) p.fill().layers[i] = {}; else p.fill().layers[i].sound.kind = (Kind) (r - 100); });
+        ed.browser.refresh();
+    });
+}
+
 // ---- detail -----------------------------------------------------------------
 SpliceDrumPadEditor::Detail::Detail (SpliceDrumPadEditor& e) : ed (e)
 {
@@ -737,11 +1161,11 @@ SpliceDrumPadEditor::Detail::Detail (SpliceDrumPadEditor& e) : ed (e)
     for (auto* k : { &volume, &pan, &pitch, &start, &length }) k->slider.updateText();
     for (auto* b : { &dry, &full, &reverse, &asLoop, &loopLength }) addAndMakeVisible (*b);
     dry.setTooltip ("Cuts the sound to 90 ms with a fade: tight and dry. Fine-tune with Length.");
-    dry.onClick = [this] { const auto l = (size_t) ed.selected; ed.proc.edit ([l] (Project& p) { p.lanes[l].length = secondsToLength (0.09); }); if (ed.proc.playingStep() < 0) ed.proc.previewLane (ed.selected); };
-    full.onClick = [this] { const auto l = (size_t) ed.selected; ed.proc.edit ([l] (Project& p) { p.lanes[l].length = 1.0f; }); };
-    reverse.onClick = [this] { const auto l = (size_t) ed.selected; ed.proc.edit ([l] (Project& p) { p.lanes[l].reverse = ! p.lanes[l].reverse; }); };
+    dry.onClick = [this] { const int l = ed.selected; ed.proc.edit ([l] (Project& p) { p.at (l).length = secondsToLength (0.09); }); if (! ed.isPlaying()) ed.proc.previewLane (ed.selected); };
+    full.onClick = [this] { const int l = ed.selected; ed.proc.edit ([l] (Project& p) { p.at (l).length = 1.0f; }); };
+    reverse.onClick = [this] { const int l = ed.selected; ed.proc.edit ([l] (Project& p) { p.at (l).reverse = ! p.at (l).reverse; }); };
     asLoop.setTooltip ("On: the sound is a loop, stretched to the tempo. Every step plays its own part of it.");
-    asLoop.onClick = [this] { const auto l = (size_t) ed.selected; ed.proc.edit ([l] (Project& p) { p.lanes[l].loop = ! p.lanes[l].loop; }); };
+    asLoop.onClick = [this] { ed.proc.setLoop (ed.selected, ! ed.laneCopy().loop); };
     loopLength.setTooltip ("How long the loop is. Change it if the loop runs too fast or too slow.");
     loopLength.onClick = [this]
     {
@@ -750,7 +1174,7 @@ SpliceDrumPadEditor::Detail::Detail (SpliceDrumPadEditor& e) : ed (e)
         m.addItem (1, "Automatic", true, now == 0);
         for (int s : { 4, 8, 16, 32, 64, 128 }) m.addItem (100 + s, s < 16 ? juce::String (s / 4) + (s == 4 ? " beat" : " beats") : juce::String (s / 16) + (s == 16 ? " bar" : " bars"), true, now == s);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (loopLength), [this] (int r)
-        { if (r > 0) { const auto l = (size_t) ed.selected; ed.proc.edit ([&] (Project& p) { p.lanes[l].loopSteps = r == 1 ? 0 : r - 100; }); } });
+        { if (r > 0) { const int l = ed.selected; ed.proc.edit ([&] (Project& p) { p.at (l).loopSteps = r == 1 ? 0 : r - 100; }); } });
     };
 }
 
@@ -762,12 +1186,12 @@ void SpliceDrumPadEditor::Detail::link (Knob& k, const juce::String& name, doubl
     k.slider.setRange (min, max, step);
     k.slider.setDoubleClickReturnValue (true, reset);
     k.slider.onDragStart = [this] { ed.proc.endGroup(); };
-    k.slider.onDragEnd = [this] { ed.proc.endGroup(); if (ed.proc.playingStep() < 0) ed.proc.previewLane (ed.selected); };
+    k.slider.onDragEnd = [this] { ed.proc.endGroup(); if (! ed.isPlaying()) ed.proc.previewLane (ed.selected); };
     k.slider.onValueChange = [this, &k, field, name]
     {
         if (updating) return;
-        const auto l = (size_t) ed.selected;
-        ed.proc.edit ([&] (Project& p) { p.lanes[l].*field = (float) k.slider.getValue(); }, name + juce::String (ed.selected));
+        const int l = ed.selected;
+        ed.proc.edit ([&] (Project& p) { p.at (l).*field = (float) k.slider.getValue(); }, name + juce::String (ed.selected));
     };
 }
 
@@ -843,10 +1267,32 @@ void SpliceDrumPadEditor::Detail::paint (juce::Graphics& g)
     const auto t = juce::AffineTransform::scale (w.getWidth(), w.getHeight() * 0.48f).translated (w.getX(), w.getCentreY());
     g.setColour (col.withAlpha (0.25f));
     g.fillPath (shape, t);
-    juce::Graphics::ScopedSaveState ss (g);
-    g.reduceClipRegion (juce::Rectangle<float> (w.getX() + from * w.getWidth(), w.getY(), juce::jmax (1.0f, (to - from) * w.getWidth()), w.getHeight()).toNearestInt());
-    g.setColour (col);
-    g.fillPath (shape, t);
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (juce::Rectangle<float> (w.getX() + from * w.getWidth(), w.getY(), juce::jmax (1.0f, (to - from) * w.getWidth()), w.getHeight()).toNearestInt());
+        g.setColour (col);
+        g.fillPath (shape, t);
+    }
+    if (! isLayer (ed.selected) || ! l.loop) return;
+    const int steps = ed.proc.loopStepsOf (ed.selected);
+    auto part = [&] (int i) { return w.withX (w.getX() + w.getWidth() * i / steps).withWidth (w.getWidth() / steps); };
+    if (steps <= 64) for (int i = 1; i < steps; ++i) { g.setColour (C::text.withAlpha (i % 4 == 0 ? 0.35f : 0.12f)); g.fillRect (part (i).withWidth (1.0f)); }
+    auto q = ed.proc.project();
+    if (auto* c = ed.fill.selectedCut (q); c != nullptr && c->vel > 0)
+    {
+        g.setColour (C::warm.withAlpha (0.3f));
+        g.fillRect (part ((c->part + juce::roundToInt (l.start * steps)) % steps));
+        g.setColour (C::warm);
+        g.drawRect (part ((c->part + juce::roundToInt (l.start * steps)) % steps), 1.5f);
+    }
+}
+
+void SpliceDrumPadEditor::Detail::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isLayer (ed.selected) || ! ed.laneCopy().loop || ! wave.contains (e.getPosition())) return;
+    const auto w = wave.toFloat().reduced (4.0f, 3.0f);
+    const int steps = ed.proc.loopStepsOf (ed.selected), at = juce::jlimit (0, steps - 1, (int) ((e.position.x - w.getX()) * (float) steps / w.getWidth()));
+    ed.fill.setPart (((at - juce::roundToInt (ed.laneCopy().start * steps)) % steps + steps) % steps);
 }
 
 // ---- dragging into the DAW --------------------------------------------------
@@ -871,14 +1317,21 @@ void SpliceDrumPadEditor::DragChip::mouseDrag (const juce::MouseEvent& e)
 {
     if (busy || e.getDistanceFromDragStart() < 6) return;
     busy = true;
+    if (placesItself && placesItself()) { placing = true; return; }
     const auto files = make();
     if (files.isEmpty()) { if (failed) failed ("Nothing to export: this pattern makes no sound yet"); return; }
     juce::Component::SafePointer<DragChip> safe (this);
     juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this, [safe] { if (safe != nullptr && safe->dropped) safe->dropped(); });
 }
 
+void SpliceDrumPadEditor::DragChip::mouseUp (const juce::MouseEvent& e)
+{
+    if (! std::exchange (placing, false) || ! place) return;
+    if (! getTopLevelComponent()->getScreenBounds().contains (e.getScreenPosition())) place();
+}
+
 // ---- editor -----------------------------------------------------------------
-SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProcessorEditor (&p), proc (p), browser (*this), presets (*this, p.presets), patternPresets (*this, p.patternPresets), grid (*this), detail (*this)
+SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProcessorEditor (&p), proc (p), browser (*this), presets (*this, p.presets), patternPresets (*this, p.patternPresets), grid (*this), fill (*this), detail (*this)
 {
     setLookAndFeel (&look);
     for (juce::Component* c : { (juce::Component*) &browser, (juce::Component*) &soundsTab, (juce::Component*) &presetsTab, (juce::Component*) &patternsTab, (juce::Component*) &grid, (juce::Component*) &detail, (juce::Component*) &play, (juce::Component*) &undo, (juce::Component*) &redo,
@@ -900,19 +1353,25 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     presetsTab.setTooltip ("Save and load all sounds together");
     patternsTab.setTooltip ("Save and load the steps of a pattern");
     showPage (Page::sounds);
+    for (auto* b : { &drumsTab, &fillTab }) addAndMakeVisible (*b);
+    addChildComponent (fill);
+    drumsTab.onClick = [this] { showFill (false); };
+    fillTab.onClick = [this] { showFill (true); };
+    drumsTab.setToggleState (true, juce::dontSendNotification);
+    fillTab.setTooltip ("Layers of samples that lead into the next bar, whole or cut up");
     browser.search.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
 
     play.onClick = [this]
     {
         if (proc.hostIsPlaying()) { message ("The DAW is playing: stop it there"); return; }
-        if (proc.isFreeRunning()) proc.stopAll(); else proc.setFreeRun (true);
+        if (proc.isFreeRunning()) proc.stopAll(); else proc.setFreeRun (true, inFill());
     };
-    play.setTooltip ("Plays the pattern without starting the DAW");
+    play.setTooltip ("Plays without starting the DAW. On the Fill page: a bar, the fill and the bar after it, over and over.");
     undo.onClick = [this] { proc.undo(); };
     redo.onClick = [this] { proc.redo(); };
     undo.setTooltip ("Ctrl+Z"); redo.setTooltip ("Ctrl+Y");
     randomAll.setColour (juce::TextButton::buttonColourId, C::accent.darker (0.45f));
-    randomAll.setTooltip ("New sounds for all lanes that are not locked. The pattern stays.");
+    randomAll.setTooltip ("New sounds for all lanes that are not locked, on the Fill page for all layers. The pattern stays.");
     randomAll.onClick = [this] { randomSounds(); };
     templates.onClick = [this] { templatesMenu(); };
     clear.setTooltip ("Empties this pattern (the sounds stay)");
@@ -983,16 +1442,33 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
         if (proc.project().followHost) proc.edit ([] (Project& q) { q.followHost = false; });
         message (what + " exported. \"Play with DAW\" is now off, so nothing sounds twice.");
     };
-    midiChip.text = "MIDI";  midiChip.sub = "drag to this track";
-    midiChip.setTooltip ("Drop it on the track with this plug-in: the item then plays the sounds. Files are kept in Documents/Splice Drum Pad.");
-    midiChip.make = [this] { const auto f = proc.exportMidi(); return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
-    midiChip.dropped = [unlink] { unlink ("MIDI"); };
-    wavChip.text = "WAV";  wavChip.sub = "all in one file";
-    wavChip.make = [this] { const auto f = proc.exportWav(); return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
-    wavChip.dropped = [unlink] { unlink ("WAV"); };
-    stemsChip.text = "WAV x lanes";  stemsChip.sub = "one file per lane";
-    stemsChip.make = [this] { return proc.exportStems(); };
-    stemsChip.dropped = [unlink] { unlink ("WAV files"); };
+    stemsChip.placesItself = [this]
+    {
+        if (! proc.reaper.available()) return false;
+        message ("Drop it on the timeline: a track per sound, an item per hit");
+        return true;
+    };
+    stemsChip.place = [this]
+    {
+        const bool ofFill = inFill();
+        const auto tracks = proc.exportItems (ofFill);
+        if (tracks.empty()) { message ("Nothing to export: this pattern makes no sound yet", true); return; }
+        const auto result = proc.reaper.dropAtMouse (tracks, ofFill ? "Splice Drum Pad: fill as items" : "Splice Drum Pad: pattern as items");
+        if (result == ReaperHost::Result::done) stemsChip.dropped();
+        else message (result == ReaperHost::Result::notOnTimeline ? "Drop it on the timeline of REAPER" : "REAPER did not take the items", true);
+    };
+    auto files = [] (const juce::File& f) { return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
+    auto fillOff = [this] (bool drumsToo)
+    {
+        proc.edit ([drumsToo] (Project& q) { q.fill().on = false; if (drumsToo) q.followHost = false; });
+        message (drumsToo ? "Exported. \"Play with DAW\" and \"Play this fill\" are now off, so nothing sounds twice." : "Exported. \"Play this fill\" is now off, so it does not sound twice.");
+    };
+    midiChip.make = [this, files] { return files (inFill() ? proc.exportPhrase() : proc.exportMidi()); };
+    midiChip.dropped = [this, unlink, fillOff] { if (inFill()) fillOff (true); else unlink ("MIDI"); };
+    wavChip.make = [this, files] { return files (inFill() ? proc.exportFill() : proc.exportWav()); };
+    wavChip.dropped = [this, unlink, fillOff] { if (inFill()) fillOff (false); else unlink ("WAV"); };
+    stemsChip.make = [this] { return inFill() ? proc.exportLayers() : proc.exportStems(); };
+    stemsChip.dropped = [this, unlink, fillOff] { if (inFill()) fillOff (false); else unlink ("WAV files"); };
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) { c->failed = failed; c->setRepaintsOnMouseActivity (true); c->setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
 
     addAndMakeVisible (updateButton);
@@ -1014,8 +1490,9 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     browser.kind = (int) laneCopy().kind;
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (1040, 600, 2200, 1500);
+    setResizeLimits (1040, 620, 2200, 1500);
     setSize (1220, 720);
+    showFill (false);
     refresh();
     browser.refresh();
     if (proc.library.getFolder() == juce::File()) message ("Choose the folder with your Splice samples (top left)");
@@ -1033,7 +1510,7 @@ SpliceDrumPadEditor::~SpliceDrumPadEditor()
 void SpliceDrumPadEditor::changeListenerCallback (juce::ChangeBroadcaster* b)
 {
     if (b == &updater->broadcaster) refreshUpdate();
-    else if (b == &proc.library) { browser.refresh(); grid.repaint(); }
+    else if (b == &proc.library) { browser.refresh(); grid.repaint(); fill.repaint(); }
     else refresh();
 }
 
@@ -1053,7 +1530,8 @@ void SpliceDrumPadEditor::refresh()
 {
     const juce::ScopedValueSetter<bool> sv (updating, true);
     const auto& p = proc.project();
-    selected = juce::jlimit (0, (int) p.lanes.size() - 1, selected);
+    if (! isLayer (selected)) selected = juce::jlimit (0, (int) p.lanes.size() - 1, selected);
+    fillTab.setButtonText (p.fill().on && ! p.fill().empty() ? "Fill: on" : "Fill");
     for (int i = 0; i < patternButtons.size(); ++i)
     {
         patternButtons[i]->setToggleState (i == p.current, juce::dontSendNotification);
@@ -1071,6 +1549,7 @@ void SpliceDrumPadEditor::refresh()
     addLane.setEnabled (p.lanes.size() < (size_t) maxLanes);
     detail.refresh();
     grid.repaint();
+    fill.refresh();
 }
 
 void SpliceDrumPadEditor::showPage (Page page)
@@ -1087,6 +1566,25 @@ void SpliceDrumPadEditor::showPage (Page page)
     patternPresets.setVisible (next == &patternPresets);
 }
 
+void SpliceDrumPadEditor::showFill (bool on)
+{
+    if (on != inFill()) { (inFill() ? lastLayer : lastLane) = selected; }
+    fill.setVisible (on);
+    grid.setVisible (! on);
+    drumsTab.setToggleState (! on, juce::dontSendNotification);
+    fillTab.setToggleState (on, juce::dontSendNotification);
+    for (juce::Component* c : { (juce::Component*) &clear, (juce::Component*) &templates, (juce::Component*) &addLane, (juce::Component*) &barsLabel }) c->setVisible (! on);
+    for (auto* b : barButtons) b->setVisible (! on);
+    midiChip.text = on ? "Drums + fill" : "MIDI";    midiChip.sub = on ? "WAV up to the bar line" : "drag to this track";
+    wavChip.text = on ? "Fill" : "WAV";              wavChip.sub = on ? "WAV of the fill" : "all in one file";
+    stemsChip.text = on ? "Fill x layers" : "WAV x lanes";  stemsChip.sub = proc.reaper.available() ? "tracks with single hits" : on ? "one file per layer" : "one file per lane";
+    midiChip.setTooltip (on ? "The pattern for as many bars as chosen under \"every\", with the fill at its end. Files are kept in Documents/Splice Drum Pad."
+                            : "Drop it on the track with this plug-in: the item then plays the sounds. Files are kept in Documents/Splice Drum Pad.");
+    for (auto* c : { &midiChip, &wavChip, &stemsChip }) c->repaint();
+    if (proc.isFreeRunning()) proc.setFreeRun (true, on);
+    selectLane (on ? lastLayer : juce::jmin (lastLane, (int) proc.project().lanes.size() - 1));
+}
+
 void SpliceDrumPadEditor::selectLane (int lane, bool showKind)
 {
     const bool changed = lane != selected;
@@ -1095,18 +1593,19 @@ void SpliceDrumPadEditor::selectLane (int lane, bool showKind)
     if (changed) browser.refresh();
     detail.refresh();
     grid.repaint();
+    fill.repaint();
 }
 
 void SpliceDrumPadEditor::useSample (const SampleInfo& s, int lane)
 {
-    if (proc.project().lanes[(size_t) lane].lock)
+    if (proc.project().at (lane).lock)
     {
         proc.previewFile (s.file);
         message ("This lane is locked: only playing it");
         return;
     }
-    if (proc.project().lanes[(size_t) lane].path != s.file.getFullPathName()) proc.setLaneSample (lane, s);
-    if (proc.playingStep() < 0) proc.previewLane (lane);        // while the pattern plays you hear it in there
+    if (proc.project().at (lane).path != s.file.getFullPathName()) proc.setLaneSample (lane, s);
+    if (! isPlaying()) proc.previewLane (lane);        // while the pattern plays you hear it in there
     browser.refresh();
 }
 
@@ -1119,8 +1618,8 @@ void SpliceDrumPadEditor::message (const juce::String& s, bool problem)
 
 void SpliceDrumPadEditor::randomSounds()
 {
-    const int n = proc.randomise (-1, browser.favourites.getToggleState(), browser.dry.getToggleState());
-    if (n == 0) message ("Nothing to pick from. Check the folder, the filters and the locks.", true);
+    const int n = proc.randomise (inFill() ? -2 : -1, browser.favourites.getToggleState(), browser.dry.getToggleState());
+    if (n == 0) message (inFill() ? "Pick a sound for a layer first" : "Nothing to pick from. Check the folder, the filters and the locks.", true);
     browser.refresh();
 }
 
@@ -1180,7 +1679,15 @@ void SpliceDrumPadEditor::timerCallback()
         if (n != grid.seen[i]) { grid.seen[i] = n; grid.light[i] = 1.0f; lit = true; }
         else if (grid.light[i] > 0.0f) { grid.light[i] = grid.light[i] < 0.05f ? 0.0f : grid.light[i] * 0.8f; lit = true; }
     }
-    if (lit) grid.repaint();
+    for (int i = 0; i < maxLayers; ++i)
+    {
+        const auto k = (size_t) i;
+        const int n = proc.engine.hitCounter[(size_t) (firstLayer + i)].load (std::memory_order_relaxed);
+        if (n != fill.seen[k]) { fill.seen[k] = n; fill.light[k] = 1.0f; lit = true; }
+        else if (fill.light[k] > 0.0f) { fill.light[k] = fill.light[k] < 0.05f ? 0.0f : fill.light[k] * 0.8f; lit = true; }
+    }
+    if (const int c = proc.playingCell(); c != lastCell) { lastCell = c; lit = true; }
+    if (lit) (inFill() ? (juce::Component&) fill : (juce::Component&) grid).repaint();
     const bool on = proc.isFreeRunning();
     play.setButtonText (on ? "Stop" : "Play");
     play.setToggleState (on, juce::dontSendNotification);
@@ -1193,6 +1700,7 @@ bool SpliceDrumPadEditor::keyPressed (const juce::KeyPress& k)
     const auto cmd = juce::ModifierKeys::commandModifier;
     if (k == juce::KeyPress::downKey) { if (auto* l = visiblePresets()) l->step (1); else browser.step (1); return true; }
     if (k == juce::KeyPress::upKey) { if (auto* l = visiblePresets()) l->step (-1); else browser.step (-1); return true; }
+    if (inFill() && (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)) { fill.silence(); return true; }
     if (k == juce::KeyPress ('z', cmd, 0)) { proc.undo(); return true; }
     if (k == juce::KeyPress ('y', cmd, 0) || k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0)) { proc.redo(); return true; }
     return false;
@@ -1258,7 +1766,12 @@ void SpliceDrumPadEditor::resized()
     presets.setBounds (left);
     patternPresets.setBounds (left);
     r.removeFromLeft (8);
+    auto views = r.removeFromTop (26);
+    drumsTab.setBounds (views.removeFromLeft (90)); views.removeFromLeft (4);
+    fillTab.setBounds (views.removeFromLeft (90));
+    r.removeFromTop (5);
     detail.setBounds (r.removeFromBottom (128));
     r.removeFromBottom (8);
     grid.setBounds (r);
+    fill.setBounds (r);
 }

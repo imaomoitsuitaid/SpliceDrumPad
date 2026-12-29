@@ -1,0 +1,110 @@
+# Windows: real REAPER, "WAV x lanes" is dragged from the plug-in onto the timeline with the mouse.
+#   run.py <reaper.exe> <setup.exe> <work dir>
+import ctypes, math, os, pathlib, random, struct, subprocess, sys, time, wave
+from ctypes import wintypes
+reaper, setup, work = sys.argv[1:4]
+here = pathlib.Path(__file__).parent
+work = pathlib.Path(work).resolve(); work.mkdir(parents=True, exist_ok=True)
+u = ctypes.windll.user32
+u.SetProcessDPIAware()
+
+def shot(name):
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+        "Add-Type -A System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height;"
+        f"[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('{work / name}')"])
+
+def describe():             # what is on the screen, for the log
+    for h, title, cls in windows():
+        if title and cls not in ("Progman", "Shell_TrayWnd"):
+            print("  window:", repr(title), cls, [c[1] for c in windows(h) if c[1]][:14], flush=True)
+
+def answer():               # REAPER's own questions on a fresh install
+    wanted = ["&Yes"], ["Still Evaluating", "OK", "&OK", "Close", "Cancel", "&No"]
+    for h, title, cls in windows():
+        if cls != "#32770": continue
+        buttons = [c for c in windows(h) if c[2] == "Button"]
+        for name in wanted[0 if "Portable" in title else 1]:
+            hit = [b for b in buttons if b[1] == name]
+            if hit:
+                print("  answering", repr(title), "with", name, flush=True)
+                u.PostMessageW(hit[0][0], 0x00F5, 0, 0)
+                break
+
+def install(setup): subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
+
+def windows(parent=None):
+    found = []
+    cb = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(lambda h, _: found.append(h) or True)
+    u.EnumWindows(cb, 0) if parent is None else u.EnumChildWindows(parent, cb, 0)
+    def text(f, h): b = ctypes.create_unicode_buffer(300); f(h, b, 300); return b.value
+    return [(h, text(u.GetWindowTextW, h), text(u.GetClassNameW, h)) for h in found if u.IsWindowVisible(h)]
+
+
+# ---- sounds and a project for the plug-in ----
+def sound(name, seconds, hits, decay):
+    n = int(seconds * 44100); d = [0.0] * n; rnd = random.Random(1)
+    for h in hits:
+        for i in range(int(h * 44100), n): d[i] += .7 * math.exp(-(i / 44100 - h) / decay) * rnd.uniform(-1, 1)
+    f = work / name
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, x)) * 32000)) for x in d))
+    return f
+kick = sound("kick.wav", .2, [0], .05)
+snare = sound("snare.wav", .15, [0], .05)
+loop = sound("top loop 120.wav", 2, [i * .125 for i in range(16)], .1)
+def steps(on): return "".join("%02x%x" % on[i] if i in on else "001" for i in range(64))
+def cuts(on): return "".join("%02x%x%x%03x" % on[i] if i in on else "0010000" for i in range(32))
+lane = '<Lane kind="{}" path="{}" loop="{}" length="1"/>'
+(work / "state.xml").write_text('<?xml version="1.0" encoding="UTF-8"?> <SpliceDrumPad version="1" bpm="120" followHost="1">'
+    + lane.format("Kick", kick, 0) + lane.format("Snare", snare, 0) + lane.format("Top loop", loop, 1)
+    + '<Pattern bars="1" lane0="%s" lane1="%s" lane2="%s"/>' % (steps({0: (127, 1), 4: (127, 1), 8: (127, 1), 12: (127, 1)}), steps({4: (127, 1), 12: (64, 2)}), steps({i: (127, 1) for i in range(16) if i != 8}))
+    + '<Fill on="1" stopDrums="1" every="1" length="4"><Layer kind="Fill" path="%s" loop="1" length="1" cuts="%s"/></Fill></SpliceDrumPad>' % (loop, cuts({28: (127, 1, 0, 0), 29: (127, 1, 0, 0), 30: (127, 1, 1, 5)})), encoding="utf-8")
+
+subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
+W, H = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+print("screen", W, H)
+p = subprocess.Popen([reaper, "-nosplash", "-newinst", str(here / "drop.lua")], env=dict(os.environ, SDP_DIR=str(work).replace("\\", "/")))
+
+def editor():
+    """The editor, moved so that its top edge sits at the bottom of the screen and the timeline stays free."""
+    for h, title, _ in windows():
+        juce = [c for c in windows(h) if c[2].startswith("JUCE")]
+        if "Splice Drum Pad" not in title or not juce: continue
+        r, o = wintypes.RECT(), wintypes.RECT()
+        u.GetWindowRect(juce[0][0], ctypes.byref(r)); u.GetWindowRect(h, ctypes.byref(o))
+        u.SetWindowPos(h, 0, W - (r.right - o.left) - 5, H - 170 - (r.top - o.top), 0, 0, 0x0001 | 0x0004)
+        time.sleep(.7)
+        u.SetForegroundWindow(h); time.sleep(.3)
+        u.GetWindowRect(juce[0][0], ctypes.byref(r))
+        print("editor", r.left, r.top, r.right, r.bottom, flush=True)
+        return r
+def press(x, y): u.SetCursorPos(x, y); time.sleep(.3); u.mouse_event(2, 0, 0, 0, 0); time.sleep(.2)
+def release(): u.mouse_event(4, 0, 0, 0, 0); time.sleep(.3)
+def drag(n):
+    r = editor()
+    if n == 2:
+        press(r.left + 475, r.top + 103); release()
+        shot("fillpage.png")
+    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * .45)
+    press(x, y)
+    for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)
+    shot(f"over{n}.png")
+    release(); time.sleep(1.5)
+    shot(f"dropped{n}.png")
+
+done = set()
+for i in range(150):
+    time.sleep(1)
+    answer()
+    if i in (6, 20): describe(); shot(f"start{i}.png")
+    for n in (1, 2):
+        if (work / f"drag{n}").exists() and n not in done:
+            done.add(n); drag(n); (work / f"dropped{n}").touch()
+    if (work / "done").exists() or p.poll() is not None: break
+print("REAPER still running:", p.poll() is None)
+shot("end.png")
+if p.poll() is None: p.kill()
+result = (work / "drop.log").read_text() if (work / "drop.log").exists() else "no drop.log"
+print(result)
+sys.exit(0 if "ALL PASSED" in result else 1)

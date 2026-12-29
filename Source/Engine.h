@@ -28,8 +28,8 @@ LoopPtr stretchLoop (const Sample&, int steps, double bpm, double outRate, float
 struct Snapshot
 {
     Project project;
-    std::array<SamplePtr, maxLanes> samples;
-    std::array<LoopPtr, maxLanes> loops;
+    std::array<SamplePtr, maxSlots> samples;                    // by slot: lanes, then the layers of the current fill
+    std::array<LoopPtr, maxSlots> loops;
     bool audible (int lane) const;
     // Where the 16ths of a loop lane are in MIDI: 'size' notes from 'note' up. Loops share channel 1 with the drums; only
     // those that no longer fit below the top of the keyboard go to channel 2 and so on.
@@ -39,8 +39,9 @@ struct Snapshot
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
 // Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
-struct Hit { double ppq, length; int lane, vel, slice; };       // slice -1 = one-shot
+struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; };       // slice -1 = one-shot
 void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
+void collectCuts (const Project&, int cell, std::vector<Hit>&);  // the same for one cell of the fill, ppq from the start of the cell
 
 class Engine
 {
@@ -48,13 +49,14 @@ public:
     void prepare (double sampleRate);
     void reset();
 
-    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; };
+    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false; };
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
-    void previewLane (const Snapshot&, int lane);               // audio thread
+    void previewLane (const Snapshot&, int slot, int cell = -1); // audio thread; cell: only this part of a fill
+    void playOnce (const Snapshot&, int slot, bool back);       // a one-shot at full strength
     void fadeAll();
-    std::array<std::atomic<int>, maxLanes> hitCounter {};       // for the lights in the editor
+    std::array<std::atomic<int>, maxSlots> hitCounter {};       // for the lights in the editor
 
 private:
     struct Voice
@@ -70,8 +72,8 @@ private:
         double gate = 0.0;                                      // loops: output samples until the slice ends
         juce::uint32 age = 0;
     };
-    void playShot (const Snapshot&, int lane, float vel, int offset);
-    void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger);
+    void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false);
+    void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false);
     void releaseLane (int lane, int offset);
     Voice& freeVoice();
     void render (juce::AudioBuffer<float>&, int from, int to);
@@ -84,5 +86,12 @@ private:
 };
 
 bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out);
+bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers
+bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBuffer<float>& out);                // the pattern up to and including the fill
+// Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
+struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut; };       // offset: seconds into what renderSound() gives
+std::vector<Clip> collectClips (const Snapshot&, double bpm, bool ofFill);
+// One lane or layer at full strength with all its settings: a one-shot, or the whole loop once
+bool renderSound (const Snapshot&, int slot, bool back, double sampleRate, juce::AudioBuffer<float>& out);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

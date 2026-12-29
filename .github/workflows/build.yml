@@ -111,6 +111,31 @@ jobs:
           name: editor-screenshots
           path: screenshot*.png
 
+  # The real thing: hits are dragged from the plug-in into REAPER.
+  # Not for main: a download from elsewhere must not be able to hold up a release.
+  reaper:
+    needs: [version, windows]
+    if: github.ref != 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpliceDrumPad-Windows
+          path: new
+      - shell: bash
+        run: |
+          curl -sSfL -o reaper.exe https://www.reaper.fm/files/7.x/reaper773_x64-install.exe
+          MSYS_NO_PATHCONV=1 ./reaper.exe /S /PORTABLE '/D=C:\reaper'; sleep 15
+          printf '[audioconfig]\r\nmode=4\r\n[REAPER]\r\nerrnowarn=255\r\nverchk=0\r\n' >> /c/reaper/reaper.ini
+          python Tests/reaper/run.py 'C:\reaper\reaper.exe' new/SpliceDrumPad-Setup.exe out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reaper-test
+          path: out
+
   release:
     needs: [version, windows, test]
     if: needs.version.outputs.publish == 'true'

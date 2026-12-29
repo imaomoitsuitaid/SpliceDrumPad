@@ -18,6 +18,8 @@ inline const char* kindName (Kind k)
     return n[(int) k];
 }
 
+// The layers of a fill are lanes too. Their place among all sounds ("slot") comes after the lanes and the preview.
+constexpr int numFills = 4, maxLayers = 4, fillCells = 32;
 constexpr int maxLanes = 12, numPatterns = 8, maxSteps = 64, firstNote = 36;
 // Over MIDI the 16ths of a loop are notes from C4 (60) up, above the drums; see Snapshot::loopSpot().
 constexpr int firstLoopNote = 60, loopNotes = 64;
@@ -48,17 +50,66 @@ struct Pattern
     int numSteps() const { return bars * 16; }
 };
 
+// One 16th of a fill: which part of the sample plays there
+struct Cut
+{
+    juce::uint8 vel = 0, roll = 1;                              // vel 0 = silent
+    juce::int16 part = 0;                                       // 16th of the loop; one-shots always play from their start
+    bool back = false;
+    bool operator== (const Cut& o) const { return vel == o.vel && roll == o.roll && part == o.part && back == o.back; }
+};
+
+struct Layer
+{
+    Lane sound;
+    std::array<Cut, fillCells> cuts {};                         // the last one ends at the bar line, so a new length keeps the rest in place
+    Layer() { sound.kind = Kind::fill; }
+};
+
+// Plays in the last 16ths before every n-th bar line of the song
+struct Fill
+{
+    bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent meanwhile
+    int every = 4, length = 16;                                 // bars, 16ths
+    std::array<Layer, maxLayers> layers;
+    int firstCell() const { return fillCells - length; }
+    bool empty() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
+    // which cell the k-th 16th of the song is, -1 = none
+    int cellAt (juce::int64 k) const
+    {
+        const juce::int64 n = every * 16, at = ((k % n) + n) % n - (n - length);
+        return at < 0 ? -1 : firstCell() + (int) at;
+    }
+};
+
+constexpr int firstLayer = maxLanes + 1, maxSlots = firstLayer + maxLayers;
+inline bool isLayer (int slot) { return slot >= firstLayer; }
+// A loop as it was recorded, its end on the bar line; a one-shot once, at the start of the fill
+std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
+// Ready-made ways to cut the part of a layer that plays. loopSteps = length of its loop.
+void chopRandom (Fill&, int layer, int loopSteps, juce::Random&);  // parts swapped, repeated, turned round
+void chopStutter (Fill&, int layer, int loopSteps);                // repeats that get faster towards the bar line
+
 struct Project
 {
     std::vector<Lane> lanes;
     std::array<Pattern, numPatterns> patterns;
-    int current = 0;
+    std::array<Fill, numFills> fills;
+    int current = 0, currentFill = 0;
     float swing = 0.0f, master = 0.0f;                          // 0..1, dB
     double bpm = 176.0;                                         // used while the DAW is stopped; follows the DAW
     bool followHost = true;                                     // play the pattern when the DAW plays
 
     Pattern& pattern()             { return patterns[(size_t) current]; }
     const Pattern& pattern() const { return patterns[(size_t) current]; }
+
+    Fill& fill()                   { return fills[(size_t) currentFill]; }
+    const Fill& fill() const       { return fills[(size_t) currentFill]; }
+
+    // Any sound by its slot
+    bool has (int slot) const      { return isLayer (slot) ? slot < maxSlots : slot >= 0 && slot < (int) lanes.size(); }
+    Lane& at (int slot)            { return isLayer (slot) ? fill().layers[(size_t) (slot - firstLayer)].sound : lanes[(size_t) slot]; }
+    const Lane& at (int slot) const { return const_cast<Project*> (this)->at (slot); }
 
     static Project createDefault();
     juce::ValueTree toTree() const;

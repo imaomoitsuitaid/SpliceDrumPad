@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "Library.h"
 #include "Presets.h"
+#include "ReaperHost.h"
 #include "../HotReload/HotReloadCore.h"
 
 class SpliceDrumPadProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
@@ -24,30 +25,46 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
 
-    void setLaneSample (int lane, const SampleInfo&);
-    // Another sound of the same kind for one lane, or for all lanes that are not locked (-1). Returns how many changed.
-    int randomise (int lane, bool favouritesOnly, bool dryOnly);
+    void setLaneSample (int slot, const SampleInfo&);
+    // Follow the tempo or not; a layer of the fill then starts from the uncut sound
+    void setLoop (int slot, bool);
+    enum class Chop { plain, random, stutter };
+    void chop (int layer, Chop);
+    int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
+    // Another sound of the same kind for one lane, or for all lanes that are not locked (-1), or all layers of the fill (-2). Returns how many changed.
+    int randomise (int slot, bool favouritesOnly, bool dryOnly);
 
     // One undo step. Returns how many lanes of the preset found no room, -1 if the file cannot be read.
     int loadPreset (const Presets&, const juce::File&);
     int numMissing() const;                                     // lanes whose file could not be read
 
     void previewFile (const juce::File&);
-    void previewLane (int lane);
+    void previewLane (int slot, int cell = -1);
     void stopAll();
-    void setFreeRun (bool b) { freeRun = b; }                   // the plug-in's own Play button
+    // The plug-in's own Play button. aroundFill: over and over the bar line with the fill, instead of the whole pattern
+    void setFreeRun (bool b, bool aroundFill = false) { freeFill = aroundFill; freeRun = b; }
+    bool isPlayingFill() const { return freeRun && freeFill; }
     bool isFreeRunning() const { return freeRun; }
     int playingStep() const { return shownStep; }               // -1 = not playing
+    int playingCell() const { return shownCell; }               // of the fill
     double currentBpm() const { return lastBpm; }
     void setTempo (double b) { if (b >= 30.0 && b <= 400.0) lastBpm = b; }   // stand-alone app: there is no DAW to follow
     bool hostIsPlaying() const { return hostPlaying; }
-    bool isMissing (int lane) const;                            // a file is set but could not be read
+    bool isMissing (int slot) const;                            // a file is set but could not be read
     SnapshotPtr getSnapshot() const { return current; }
 
     juce::File exportFolder() const;
     juce::File exportMidi();
     juce::File exportWav();
     juce::StringArray exportStems();
+    juce::File exportFill();
+    juce::File exportPhrase();                                  // the drums up to the bar line, with the fill
+    juce::StringArray exportLayers();
+    // For REAPER: one track per lane (or layer of the fill), one item per hit. Writes one file per sound.
+    std::vector<ReaperTrackItems> exportItems (bool ofFill);
+
+    ReaperHost reaper;
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &reaper; }
 
     Library& library;
     Presets presets { exportFolder().getChildFile ("Presets") }, patternPresets { exportFolder().getChildFile ("Pattern presets"), true };
@@ -88,18 +105,18 @@ private:
     struct CachedSample { juce::String path; SamplePtr sample; };
     std::vector<CachedSample> samples;
     struct LoopKey { SamplePtr sample; int steps; double bpm, rate; float pitch; bool reverse; LoopPtr loop; };
-    std::array<LoopKey, maxLanes> loopCache {};
+    std::array<LoopKey, maxSlots> loopCache {};
     std::vector<std::shared_ptr<const void>> graveyard;         // so that the audio thread never frees memory
 
     SnapshotPtr current;
     juce::SpinLock snapshotLock, commandLock;
-    struct Command { enum { none, file, lane, stop } what = none; SamplePtr sample; int index = 0; };
+    struct Command { enum { none, file, lane, stop } what = none; SamplePtr sample; int index = 0, cell = -1; };
     std::vector<Command> commands, running;
 
-    std::atomic<bool> freeRun { false }, hostPlaying { false };
-    std::atomic<int> shownStep { -1 };
+    std::atomic<bool> freeRun { false }, freeFill { false }, hostPlaying { false };
+    std::atomic<int> shownStep { -1 }, shownCell { -1 };
     std::atomic<double> lastBpm { 176.0 };
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;
-    bool wasFree = false;
+    bool wasFree = false, wasFill = false;
     juce::Random random;
 };

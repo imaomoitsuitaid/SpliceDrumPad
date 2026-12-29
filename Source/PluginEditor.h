@@ -142,6 +142,50 @@ public:
         std::array<int, maxLanes> seen {};
     };
 
+    // The other page of the right side: a fill before the bar line, made of layers that can be cut up
+    struct FillView : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
+    {
+        explicit FillView (SpliceDrumPadEditor&);
+        static constexpr int headWidth = 232, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
+        enum Zone { name, star, dice, mute, solo, cells, none };
+        struct Spot { int layer = -1; Zone zone = none; int cell = -1; };
+        juce::Rectangle<int> row (int layer) const;
+        juce::Rectangle<int> icon (int layer, Zone) const;
+        juce::Rectangle<float> cell (int layer, int cell) const;    // cell: 0..31, see Fill
+        Spot find (juce::Point<int>) const;
+        void resized() override;
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseDoubleClick (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+        juce::String getTooltip() override;
+        bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("sample:"); }
+        void itemDragMove (const SourceDetails& d) override { dropLayer = find (d.localPosition).layer; repaint(); }
+        void itemDragExit (const SourceDetails&) override { dropLayer = -1; repaint(); }
+        void itemDropped (const SourceDetails&) override;
+        void refresh();
+        void cutMenu (int layer, int cell);
+        void layerMenu (int layer);
+        void silence();                                         // the selected cell
+        void setPart (int part);                                // of the sample, for the selected cell
+        Cut* selectedCut (Project&) const;                      // nullptr if none is selected
+        int layer() const { return juce::jlimit (0, maxLayers - 1, ed.selected - firstLayer); }
+
+        SpliceDrumPadEditor& ed;
+        juce::OwnedArray<juce::TextButton> fills, every, lengths;
+        juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" };
+        juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
+        juce::Label everyLabel, barsLabel, lengthLabel;
+        int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
+        std::array<float, maxLayers> light {};
+        std::array<int, maxLayers> seen {};
+        struct Peaks { LoopPtr of; std::vector<float> values; };
+        static constexpr int peaksPerStep = 10;
+        std::array<Peaks, maxLayers> peaks;
+    };
+
     // Waveform and knobs of the selected lane
     struct Detail : public juce::Component
     {
@@ -149,6 +193,7 @@ public:
         void resized() override;
         void paint (juce::Graphics&) override;
         void refresh();
+        void mouseDown (const juce::MouseEvent&) override;      // on the waveform: the part for the selected cell of a fill
         void link (Knob&, const juce::String& name, double min, double max, double step, double reset, float Lane::*);
 
         SpliceDrumPadEditor& ed;
@@ -167,20 +212,24 @@ public:
         std::function<juce::StringArray()> make;
         std::function<void()> dropped;
         std::function<void (const juce::String&)> failed;
-        bool busy = false;
+        std::function<bool()> placesItself;                     // true: no files are dragged, the drop is handled by 'place'
+        std::function<void()> place;
+        bool busy = false, placing = false;
         void paint (juce::Graphics&) override;
-        void mouseDown (const juce::MouseEvent&) override { busy = false; }
+        void mouseDown (const juce::MouseEvent&) override { busy = placing = false; }
         void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
     };
 
     void selectLane (int lane, bool showKind = true);
     void useSample (const SampleInfo&, int lane);
     void message (const juce::String&, bool problem = false);
-    Lane laneCopy() const { return proc.project().lanes[(size_t) selected]; }
+    Lane laneCopy() const { return proc.project().at (selected); }
+    bool isPlaying() const { return proc.playingStep() >= 0 || proc.playingCell() >= 0; }
 
     SpliceDrumPadProcessor& proc;
     Look look;
-    int selected = 0;
+    int selected = 0, lastLane = 0, lastLayer = firstLayer;     // slots
 
     Browser browser;
     PresetList presets, patternPresets;
@@ -188,7 +237,11 @@ public:
     enum class Page { sounds, soundPresets, patternPresets };
     void showPage (Page);
     PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : nullptr; }
+    juce::TextButton drumsTab { "Drums" }, fillTab { "Fill" };
+    void showFill (bool);
+    bool inFill() const { return fill.isVisible(); }
     Grid grid;
+    FillView fill;
     Detail detail;
 
 private:
@@ -213,5 +266,5 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
     juce::uint32 messageTime = 0;
     bool updating = false;
-    int lastStep = -2;
+    int lastStep = -2, lastCell = -2;
 };

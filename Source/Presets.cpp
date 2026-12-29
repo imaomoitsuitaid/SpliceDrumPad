@@ -107,15 +107,15 @@ static juce::ValueTree onlyThePattern (const Project& p)
     }
     auto t = q.toTree();
     while (t.getNumChildren() > (int) q.lanes.size() + 1) t.removeChild (t.getNumChildren() - 1, nullptr);
-    for (auto* what : { "current", "master", "bpm", "followHost" }) t.removeProperty (what, nullptr);
+    for (auto* what : { "current", "currentFill", "master", "bpm", "followHost" }) t.removeProperty (what, nullptr);
     return t;
 }
 
 static juce::ValueTree onlyTheSounds (const Project& p)
 {
     auto t = p.toTree();
-    for (int i = t.getNumChildren(); --i >= 0;) if (t.getChild (i).hasType ("Pattern")) t.removeChild (i, nullptr);
-    for (auto* what : { "current", "swing", "bpm", "followHost" }) t.removeProperty (what, nullptr);
+    for (int i = t.getNumChildren(); --i >= 0;) if (! t.getChild (i).hasType ("Lane")) t.removeChild (i, nullptr);
+    for (auto* what : { "current", "currentFill", "swing", "bpm", "followHost" }) t.removeProperty (what, nullptr);
     for (auto lane : t) for (auto* what : { "mute", "solo", "lock" }) lane.removeProperty (what, nullptr);
     return t;
 }

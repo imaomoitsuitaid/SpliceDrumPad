@@ -1,0 +1,148 @@
+#include "ReaperHost.h"
+#include <cstring>
+
+#if JUCE_WINDOWS
+ #define SDP_CALL __stdcall
+#else
+ #define SDP_CALL
+#endif
+
+namespace
+{
+    // The two interfaces needed, laid out like the ones in REAPER's and Steinberg's SDKs
+    struct Unknown
+    {
+        virtual juce::int32  SDP_CALL queryInterface (const char* iid, void** obj) = 0;
+        virtual juce::uint32 SDP_CALL addRef() = 0;
+        virtual juce::uint32 SDP_CALL release() = 0;
+    protected:
+        ~Unknown() = default;
+    };
+    struct ReaperApplication : public Unknown
+    {
+        virtual void* SDP_CALL getReaperApi (const char* name) = 0;
+    protected:
+        ~ReaperApplication() = default;
+    };
+   #if JUCE_WINDOWS                                             // {79655E36-77EE-4267-A573-FEF74912C27C}
+    const unsigned char reaperId[16] = { 0x36, 0x5e, 0x65, 0x79, 0xee, 0x77, 0x67, 0x42, 0xa5, 0x73, 0xfe, 0xf7, 0x49, 0x12, 0xc2, 0x7c };
+   #else
+    const unsigned char reaperId[16] = { 0x79, 0x65, 0x5e, 0x36, 0x77, 0xee, 0x42, 0x67, 0xa5, 0x73, 0xfe, 0xf7, 0x49, 0x12, 0xc2, 0x7c };
+   #endif
+}
+
+struct ReaperHost::Functions
+{
+    void   (*GetMousePosition) (int*, int*);
+    void*  (*GetThingFromPoint) (int, int, char*, int);
+    void   (*GetSet_ArrangeView2) (void*, bool, int, int, double*, double*);
+    double (*SnapToGrid) (void*, double);
+    int    (*GetToggleCommandState) (int);
+    double (*GetCursorPosition)();
+    int    (*CountTracks) (void*);
+    void   (*InsertTrackAtIndex) (int, bool);
+    void*  (*GetTrack) (void*, int);
+    double (*GetMediaTrackInfo_Value) (void*, const char*);
+    bool   (*SetMediaTrackInfo_Value) (void*, const char*, double);
+    bool   (*GetSetMediaTrackInfo_String) (void*, const char*, char*, bool);
+    int    (*ColorToNative) (int, int, int);
+    void*  (*AddMediaItemToTrack) (void*);
+    bool   (*SetMediaItemInfo_Value) (void*, const char*, double);
+    void*  (*AddTakeToMediaItem) (void*);
+    void*  (*PCM_Source_CreateFromFile) (const char*);
+    bool   (*SetMediaItemTake_Source) (void*, void*);
+    bool   (*SetMediaItemTakeInfo_Value) (void*, const char*, double);
+    bool   (*GetSetMediaItemTakeInfo_String) (void*, const char*, char*, bool);
+    double (*TimeMap2_timeToQN) (void*, double);
+    double (*TimeMap2_QNToTime) (void*, double);
+    void   (*SelectAllMediaItems) (void*, bool);
+    void   (*Undo_BeginBlock2) (void*);
+    void   (*Undo_EndBlock2) (void*, const char*, int);
+    void   (*PreventUIRefresh) (int);
+    void   (*TrackList_AdjustWindows) (bool);
+    void   (*UpdateArrange)();
+    void   (*Main_OnCommand) (int, int);
+};
+
+void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
+{
+    ready = false;
+    if (host == nullptr) return;
+    void* obj = nullptr;
+    if (reinterpret_cast<Unknown*> (host)->queryInterface (reinterpret_cast<const char*> (reaperId), &obj) != 0 || obj == nullptr) return;
+    auto* reaper = static_cast<ReaperApplication*> (obj);
+    f = std::make_shared<Functions>();
+    bool all = true;
+    #define SDP_GET(name) all = (*(void**) &f->name = reaper->getReaperApi (#name)) != nullptr && all;
+    SDP_GET (GetMousePosition) SDP_GET (GetThingFromPoint) SDP_GET (GetSet_ArrangeView2) SDP_GET (SnapToGrid) SDP_GET (GetToggleCommandState)
+    SDP_GET (GetCursorPosition) SDP_GET (CountTracks) SDP_GET (InsertTrackAtIndex) SDP_GET (GetTrack) SDP_GET (GetMediaTrackInfo_Value)
+    SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (ColorToNative) SDP_GET (AddMediaItemToTrack)
+    SDP_GET (SetMediaItemInfo_Value) SDP_GET (AddTakeToMediaItem) SDP_GET (PCM_Source_CreateFromFile) SDP_GET (SetMediaItemTake_Source)
+    SDP_GET (SetMediaItemTakeInfo_Value) SDP_GET (GetSetMediaItemTakeInfo_String) SDP_GET (TimeMap2_timeToQN) SDP_GET (TimeMap2_QNToTime)
+    SDP_GET (SelectAllMediaItems) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
+    SDP_GET (UpdateArrange) SDP_GET (Main_OnCommand)
+    #undef SDP_GET
+    reaper->release();
+    ready = all;
+}
+
+ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, const juce::String& undoName)
+{
+    if (! ready) return Result::failed;
+    int x = 0, y = 0;
+    f->GetMousePosition (&x, &y);
+    char what[256] = {};
+    auto* under = f->GetThingFromPoint (x, y, what, (int) sizeof (what));
+    const juce::String thing (what);
+    double at = 0.0, end = 0.0;
+    if (thing.startsWith ("arrange"))
+    {
+        f->GetSet_ArrangeView2 (nullptr, false, x, x + 1, &at, &end);
+        if (f->GetToggleCommandState (1157) == 1) at = f->SnapToGrid (nullptr, at);     // Options: Toggle snapping
+    }
+    else if (thing.startsWith ("tcp")) at = f->GetCursorPosition();
+    else return Result::notOnTimeline;
+    at = juce::jmax (0.0, at);
+
+    const int number = under != nullptr ? (int) f->GetMediaTrackInfo_Value (under, "IP_TRACKNUMBER") : 0;       // -1 = master
+    int index = number > 0 ? number : number < 0 ? 0 : f->CountTracks (nullptr);
+    const double qn = f->TimeMap2_timeToQN (nullptr, at);
+    int made = 0;
+    f->PreventUIRefresh (1);
+    f->Undo_BeginBlock2 (nullptr);
+    f->SelectAllMediaItems (nullptr, false);
+    for (auto& t : tracks)
+    {
+        f->InsertTrackAtIndex (index, true);
+        auto* track = f->GetTrack (nullptr, index++);
+        if (track == nullptr) continue;
+        std::string name = t.name.toStdString();
+        f->GetSetMediaTrackInfo_String (track, "P_NAME", name.data(), true);
+        f->SetMediaTrackInfo_Value (track, "I_CUSTOMCOLOR", f->ColorToNative (t.colour.getRed(), t.colour.getGreen(), t.colour.getBlue()) | 0x1000000);
+        for (auto& i : t.items)
+        {
+            auto* source = f->PCM_Source_CreateFromFile (i.file.getFullPathName().toRawUTF8());
+            if (source == nullptr) continue;
+            auto* item = f->AddMediaItemToTrack (track);
+            auto* take = f->AddTakeToMediaItem (item);
+            f->SetMediaItemTake_Source (take, source);
+            std::string label = i.file.getFileNameWithoutExtension().toStdString();
+            f->GetSetMediaItemTakeInfo_String (take, "P_NAME", label.data(), true);
+            f->SetMediaItemTakeInfo_Value (take, "D_STARTOFFS", i.offset);
+            f->SetMediaItemInfo_Value (item, "D_POSITION", f->TimeMap2_QNToTime (nullptr, qn + i.qn));
+            f->SetMediaItemInfo_Value (item, "D_LENGTH", i.seconds);
+            f->SetMediaItemInfo_Value (item, "D_VOL", i.gain);
+            f->SetMediaItemInfo_Value (item, "B_LOOPSRC", i.loop ? 1 : 0);
+            f->SetMediaItemInfo_Value (item, "D_FADEINLEN", i.loop ? 0.0015 : 0.0);
+            f->SetMediaItemInfo_Value (item, "D_FADEOUTLEN", i.cut ? juce::jmin (0.003, i.seconds * 0.5) : 0.0);
+            f->SetMediaItemInfo_Value (item, "B_UISEL", 1);
+            ++made;
+        }
+    }
+    f->Undo_EndBlock2 (nullptr, undoName.toRawUTF8(), -1);
+    f->PreventUIRefresh (-1);
+    f->TrackList_AdjustWindows (false);
+    f->UpdateArrange();
+    if (made > 0) f->Main_OnCommand (40047, 0);                  // Peaks: Build any missing peaks
+    return made > 0 ? Result::done : Result::failed;
+}

@@ -106,7 +106,7 @@ static bool isTrackView (void* main, int x, int y)
    #endif
 }
 
-ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, const juce::String& undoName)
+ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, const juce::String& undoName, const std::function<void()>& alsoInThisStep)
 {
     if (! ready) return Result::failed;
     int x = 0, y = 0;
@@ -159,6 +159,7 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
             ++made;
         }
     }
+    if (made > 0 && alsoInThisStep) alsoInThisStep();
     f->Undo_EndBlock2 (nullptr, undoName.toRawUTF8(), -1);
     f->PreventUIRefresh (-1);
     f->TrackList_AdjustWindows (false);

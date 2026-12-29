@@ -1453,9 +1453,8 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
         const bool ofFill = inFill();
         const auto tracks = proc.exportItems (ofFill);
         if (tracks.empty()) { message ("Nothing to export: this pattern makes no sound yet", true); return; }
-        const auto result = proc.reaper.dropAtMouse (tracks, ofFill ? "Splice Drum Pad: fill as items" : "Splice Drum Pad: pattern as items");
-        if (result == ReaperHost::Result::done) stemsChip.dropped();
-        else message (result == ReaperHost::Result::notOnTimeline ? "Drop it on the timeline of REAPER" : "REAPER did not take the items", true);
+        const auto result = proc.reaper.dropAtMouse (tracks, ofFill ? "Splice Drum Pad: fill as items" : "Splice Drum Pad: pattern as items", stemsChip.dropped);
+        if (result != ReaperHost::Result::done) message (result == ReaperHost::Result::notOnTimeline ? "Drop it on the timeline of REAPER" : "REAPER did not take the items", true);
     };
     auto files = [] (const juce::File& f) { return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
     auto fillOff = [this] (bool drumsToo)

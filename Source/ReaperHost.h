@@ -29,7 +29,7 @@ public:
 
     enum class Result { done, notOnTimeline, failed };
     // New tracks below the one under the mouse, items from the mouse position (on the grid if snapping is on). One undo step.
-    Result dropAtMouse (const std::vector<ReaperTrackItems>&, const juce::String& undoName);
+    Result dropAtMouse (const std::vector<ReaperTrackItems>&, const juce::String& undoName, const std::function<void()>& alsoInThisStep);
 
 private:
     bool ready = false;

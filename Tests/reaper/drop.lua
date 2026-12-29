@@ -33,11 +33,9 @@ local function tracks()
       local take = r.GetActiveTake(item)
       local at, len = r.GetMediaItemInfo_Value(item, "D_POSITION"), r.GetMediaItemInfo_Value(item, "D_LENGTH")
       first = first or at
-      local acc = r.CreateTakeAudioAccessor(take)
-      local buf = r.new_array(2000) buf.clear()
-      r.GetAudioAccessorSamples(acc, 44100, 2, 0, 1000, buf)
-      local peak = 0 for k = 1, 2000 do peak = math.max(peak, math.abs(buf[k])) end
-      r.DestroyAudioAccessor(acc)
+      local buf = r.new_array(200) buf.clear()
+      r.GetMediaItemTake_Peaks(take, 1000, at, 2, 50, 0, buf)
+      local peak = 0 for k = 1, 200 do peak = math.max(peak, math.abs(buf[k])) end
       line[#line+1] = string.format("%.3f+%.3f@%.3f v%.2f%s", at - first, len, r.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), r.GetMediaItemInfo_Value(item, "D_VOL"), peak > 0.05 and "" or " SILENT")
     end
     out[#out+1] = { name = name, first = first, items = line, text = name .. ": " .. table.concat(line, ", ") }

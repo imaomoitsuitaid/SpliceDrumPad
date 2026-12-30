@@ -1,6 +1,5 @@
 #pragma once
 #include "Model.h"
-#include <bitset>
 
 // ============================================================================
 //  Turns a Project into sound. No GUI, no files: used by the plug-in, the WAV
@@ -61,15 +60,14 @@ public:
     struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false;
                        bool drums = true;                       // false: neither the pattern nor MIDI sounds, only the fill
                        int every = 0;                           // bars from fill to fill, 0 = as set in the fill
-                       bool gate = false;                       // the fill sounds only while a MIDI note is held; notes play no drums then
                        std::array<bool, numCorners> corners {}; // cymbals, risers
-                       int cornerEvery = 0; };                  // bars, 0 = as set there
+                       int cornerEvery = 0;                     // bars, 0 = as set there
+                       int lastHit = 1 << 30; };                // sample after which nothing begins, because it all ends right then
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
     void previewLane (const Snapshot&, int slot, int cell = -1); // audio thread; cell: only this part of a fill
     void fadeAll();
-    std::atomic<int> gateCell { -1 };                           // gate: the cell at the end of the last block, -1 = no note
     std::array<std::atomic<int>, numCorners> shownCell { { { -1 }, { -1 } } };     // of the cymbals and risers, -1 = not in that bar
     std::array<std::atomic<int>, maxSlots> hitCounter {};       // for the lights in the editor
 
@@ -100,16 +98,6 @@ private:
     std::array<bool, numCorners> hadCorners {};
     bool wasPlaying = false, hadDrums = true, hadFill = false, riseOn = false;
     juce::uint32 counter = 0;
-    // Where MIDI notes are held in this block, in samples. Over the grid of the fill lies the note: the fill begins at the
-    // bar line (short ones: half bar, beat) at or before the start of the note, and goes round if the note is longer.
-    struct Span { double from, to; juce::int64 anchor; bool startsHere; };
-    std::array<Span, 64> spans; size_t numSpans = 0;
-    std::bitset<16 * 128> held;
-    bool gateOpen = false;
-    juce::int64 gateAnchor = 0;
-    double gateClosed = -1.0e9;                                 // ppq
-    juce::int64 landed = -1000000;                              // gate: the 16th where a fill last reached its bar line
-    void findSpans (const juce::MidiBuffer*, double from, double ppqPerSample, int fillLength);
     std::vector<Hit> hits;
 };
 
@@ -122,6 +110,7 @@ bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBu
 struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
 std::vector<Clip> collectClips (const Snapshot&, double bpm, int page);   // 0 pattern, 1 fill, 2 cymbals, 3 risers
 // The drums as notes in the DAW play them. ppq from the start of the song; notes that the fill silences are left out.
+constexpr double chordTime = 0.04;                               // beats: notes that begin this close together are one start
 struct DawNote { double ppq, length; int channel, note, vel; };
 std::vector<Clip> collectClips (const Snapshot&, double bpm, const std::vector<DawNote>&);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);

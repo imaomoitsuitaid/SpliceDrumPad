@@ -132,12 +132,13 @@ public:
         void itemDragMove (const SourceDetails& d) override { dropLane = find (d.localPosition).lane; repaint(); }
         void itemDragExit (const SourceDetails&) override { dropLane = -1; repaint(); }
         void itemDropped (const SourceDetails&) override;
+        void eraseHeld();
         void laneMenu (int lane);
         void stepMenu (int lane, int step);
 
         SpliceDrumPadEditor& ed;
         int dropLane = -1, paintLane = -1, lastPainted = -1, velStep = -1, velStart = 0;
-        bool painting = false, erasing = false;
+        bool painting = false, erasing = false, holding = false;        // holding: a step that is on, what happens to it is still open
         std::array<float, maxLanes> light {};
         std::array<int, maxLanes> seen {};
     };
@@ -179,7 +180,7 @@ public:
 
         SpliceDrumPadEditor& ed;
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
-        juce::ToggleButton stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
+        juce::ToggleButton stopDrums { "Drums stop during the fill" };
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
         juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
         int rows() const { return ed.proc.project().fill().numLayers(); }
@@ -333,6 +334,7 @@ public:
     void clearPage (bool soundsToo);
     // For REAPER only: the MIDI on the track of the plug-in as single hits, and where single hits go
     juce::TextButton midiToTracks { "MIDI to tracks" };
+    juce::ToggleButton byMidi { "Only on MIDI" };               // on every page, for all of them
     juce::ToggleButton existing { "On existing tracks" };
     void layOutMidi();
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers

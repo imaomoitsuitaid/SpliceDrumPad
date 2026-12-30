@@ -178,6 +178,7 @@ juce::ValueTree Project::toTree() const
     t.setProperty ("master", master, nullptr);
     t.setProperty ("bpm", bpm, nullptr);
     t.setProperty ("followHost", followHost, nullptr);
+    t.setProperty ("onlyOnMidi", byMidi, nullptr);
     static const char* pages[] = { "drums", "fill", "cymbals", "risers" };
     for (int i = 0; i < numPages; ++i) t.setProperty (juce::String ("hear_") + pages[i], sounds[(size_t) i], nullptr);
     for (auto& l : lanes)
@@ -203,7 +204,6 @@ juce::ValueTree Project::toTree() const
         auto& f = fills[(size_t) i];
         juce::ValueTree c ("Fill");
         c.setProperty ("stopDrums", f.stopDrums, nullptr);
-        c.setProperty ("byMidi", f.byMidi, nullptr);
         c.setProperty ("every", f.every, nullptr);
         c.setProperty ("length", f.length, nullptr);
         c.setProperty ("shown", f.numLayers(), nullptr);
@@ -330,7 +330,6 @@ Project Project::fromTree (const juce::ValueTree& t)
         {
             auto& f = p.fills[(size_t) nextFill++];
             f.stopDrums = c.getProperty ("stopDrums", true);
-            f.byMidi = c["byMidi"];
             f.shown = juce::jlimit (1, maxLayers, (int) c["shown"]);     // (before v1.7.0 there were always four: those with a sound show)
             const int every = c["every"], length = c["length"];
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
@@ -356,6 +355,12 @@ Project Project::fromTree (const juce::ValueTree& t)
         }
     }
     if (p.lanes.empty()) p.lanes = createDefault().lanes;
+    p.byMidi = t["onlyOnMidi"];
+    if (! t.hasProperty ("onlyOnMidi"))                         // before v1.12.0 each fill had this for itself
+    {
+        int n = 0;
+        for (auto c : t) if (c.hasType ("Fill") && n++ == p.currentFill) p.byMidi = c["byMidi"];
+    }
     if (t.hasProperty ("hear_drums"))
     {
         static const char* pages[] = { "drums", "fill", "cymbals", "risers" };

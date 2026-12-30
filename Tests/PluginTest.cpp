@@ -404,7 +404,7 @@ int main (int argc, char** argv)
             g.setLaneSample (f0, info (phrase));
             const double S = 240.0;                             // ticks per 16th
             auto notes = [&] (std::vector<std::array<double, 3>> list) { juce::MidiMessageSequence m; for (auto& x : list) { m.addEvent (juce::MidiMessage::noteOn (1, (int) x[2], 1.0f), x[0] * S); m.addEvent (juce::MidiMessage::noteOff (1, (int) x[2]), x[1] * S); } m.sort(); return m; };
-            g.edit ([] (Project& q) { auto& x = q.fill(); x.byMidi = true; x.every = 4; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = false; for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); });
+            g.edit ([] (Project& q) { auto& x = q.fill(); q.byMidi = true; x.every = 4; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = false; for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); });
             const std::vector<double> bar { 0, 2, 5, 8, 11, 12, 14 };          // of the phrase
             auto in = [&] (double from, double to, double shift) { std::vector<double> v; for (double b = shift; b < to; b += 16) for (auto x : bar) if (x + b >= from && x + b < to) v.push_back (x + b); return v; };
             auto run = [&] (const juce::MidiMessageSequence& m, double cells) { return play (g, sr, bpm, 0.0, cells * st / sr, &m); };
@@ -414,23 +414,49 @@ int main (int argc, char** argv)
                 const auto b = run (notes ({ { 16, 32, 36 } }), 48);
                 check (b.getMagnitude (0, (int) (15.9 * st)) == 0.0f && b.getMagnitude ((int) (32.2 * st), (int) (15 * st)) == 0.0f, "MIDI only: silent before and after the note");
             }
-            at (run (notes ({ { 8, 13, 40 } }), 32), in (8, 13, 0), "MIDI only: a note in the middle of the bar lets that part through");
+            at (run (notes ({ { 8, 13, 40 } }), 32), { 8, 10 }, "MIDI only: from its first step at once, also in the middle of a bar");
             at (run (notes ({ { 0, 40, 40 } }), 48), in (0, 40, 0), "MIDI only: a long note, the fill goes round");
-            at (run (notes ({ { 16.004, 24.004, 40 }, { 24.004, 32.004, 43 } }), 40), in (16, 32, 0), "MIDI only: notes a hair late, one right after the other");
-            at (run (notes ({ { 15.996, 31.996, 40 } }), 40), in (16, 32, 0), "MIDI only: a hair early");
-            at (run (notes ({ { 0, 32, 40 }, { 8, 12, 43 } }), 40), in (0, 32, 0), "MIDI only: a short note over a long one changes nothing");
+            at (run (notes ({ { 3.3, 9.5, 40 } }), 32), { 3.3, 5.3, 8.3 }, "MIDI only: off the grid");
+            at (run (notes ({ { 16, 19, 40 }, { 19, 25, 40 } }), 40), { 16, 18, 19, 21, 24 }, "MIDI only: every note starts it again");
+            at (run (notes ({ { 0, 12, 40 }, { 6, 8, 43 } }), 40), { 0, 2, 5, 6, 8, 11 }, "MIDI only: also over one that is still held, until the last one ends");
+            at (run (notes ({ { 0, 12, 40 }, { 0.05, 6, 43 } }), 40), { 0, 2, 5, 8, 11 }, "MIDI only: a chord is one start");
             g.edit ([] (Project& q) { q.fill().length = 8; });
-            at (run (notes ({ { 16, 24, 40 } }), 40), { 16, 19, 20, 22 }, "MIDI only: a short fill also in the first half of the bar");
-            // two bars, starting at an odd bar
-            g.edit ([] (Project& q) { auto& x = q.fill(); x.length = 32; x.layers[0].cuts = {}; for (int c : { 0, 4, 20 }) x.layers[0].cuts[(size_t) c] = { 100, 1, 0, false }; });
-            at (run (notes ({ { 16, 48, 40 } }), 60), { 16, 20, 36 }, "MIDI only: two bars start where the note starts");
-            at (run (notes ({ { 16, 32, 40 }, { 32, 48, 40 } }), 60), { 16, 20, 36 }, "MIDI only: two notes in a row are like one");
+            at (run (notes ({ { 16, 24, 40 } }), 40), { 16, 19, 20, 22 }, "MIDI only: a short fill alone starts with the note too");
             // with the pattern
-            g.edit ([] (Project& q) { auto& x = q.fill(); x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = true; for (int s2 = 0; s2 < 32; s2 += 4) q.pattern().steps[0][(size_t) s2] = { 127, 1 }; });
-            at (run (notes ({ { 16, 32, 40 } }), 44), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32, 36, 40 }, "MIDI only: the drums make room for it and come back");
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.every = 2; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.pattern().steps[0] = {}; for (int s2 : { 0, 4, 10 }) q.pattern().steps[0][(size_t) s2] = { 127, 1 }; });
+            at (run (notes ({ { 6, 18, 40 } }), 44), { 6, 10, 16 }, "MIDI only: the pattern begins with the note, although Play with DAW is off");
+            {
+                const auto b = run (notes ({ { 6, 16.2, 40 } }), 44);
+                check (b.getMagnitude ((int) (16 * st), (int) (0.19 * st)) > 0.05f && b.getMagnitude ((int) (16.2 * st + 0.006 * sr), (int) (20 * st)) == 0.0f, "MIDI only: cut off where the note ends " + juce::String (b.getMagnitude ((int) (16 * st), (int) (0.19 * st))) + " " + juce::String (b.getMagnitude ((int) (16.2 * st + 0.006 * sr), (int) (20 * st))));
+            }
+            at (run (notes ({ { 4, 36, 40 } }), 44), { 4, 8, 14, 20, 22, 25, 28, 31, 32, 34 }, "MIDI only: the fill in the second bar of the note");
+            {
+                // the pattern in the notes as single hits, for the tracks of REAPER
+                const auto items = g.exportItems (std::vector<DawNote> { { 1.5, 3.0, 1, 40, 100 }, { 20.0, 1.05, 1, 60, 100 } });
+                std::vector<double> got; for (auto& t : items) for (auto& x : t.items) got.push_back (x.qn);
+                check (items.size() == 1 && got == std::vector<double> { 1.5, 2.5, 4.0, 20.0, 21.0 } && items[0].items.back().seconds < 0.051 * 60 / bpm, "MIDI to tracks: the pattern from the start of each note to its end");
+            }
+            g.edit ([] (Project& q) { q.followHost = true; q.pattern().steps[0] = {}; for (int s2 = 0; s2 < 32; s2 += 4) q.pattern().steps[0][(size_t) s2] = { 127, 1 }; });
+            {
+                // playback from the middle of a note, which REAPER tells again then: still in time with its start
+                g.edit ([] (Project& q) { q.sounds[1] = false; });
+                g.setDawNotes ({ { 1.5, 8.0, 1, 40, 100 } });
+                at (play (g, sr, bpm, 2.25, 26 * st / sr, nullptr), { 1, 5, 9, 13, 17, 21, 25 }, "MIDI only: from the middle of a note");
+                const auto again = notes ({ { 0, 29, 40 } });
+                const auto b = play (g, sr, bpm, 2.25, 40 * st / sr, &again);
+                at (b, { 1, 5, 9, 13, 17, 21, 25 }, "MIDI only: the same if the DAW sends it again");
+                g.setDawNotes ({});
+                g.edit ([] (Project& q) { q.sounds[1] = true; });
+            }
             const auto xml = g.project().toTree();
-            check (Project::fromTree (xml).fill().byMidi, "MIDI only is saved");
-            g.edit ([] (Project& q) { q.fill().byMidi = false; q.fill().every = 2; });
+            check (Project::fromTree (xml).byMidi, "MIDI only is saved");
+            {
+                auto old = xml.createCopy(); old.removeProperty ("onlyOnMidi", nullptr);
+                const bool off = Project::fromTree (old).byMidi;
+                old.getChildWithName ("Fill").setProperty ("byMidi", true, nullptr);
+                check (! off && Project::fromTree (old).byMidi, "older projects: the switch of the fill is now for all");
+            }
+            g.edit ([] (Project& q) { q.byMidi = false; q.fill().every = 2; });
             const auto none = notes ({});
             at (run (none, 34), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32 }, "switched off: every few bars again");
 
@@ -472,17 +498,14 @@ int main (int argc, char** argv)
             at (run (none, 40), { 24, 32 }, "risers off");
             g.edit ([] (Project& q) { q.sounds[3] = true; });
             // by note
-            g.edit ([] (Project& q) { q.fill().byMidi = true; });
+            g.edit ([] (Project& q) { q.byMidi = true; });
             at (run (none, 40), {}, "MIDI only: no note, no crash");
-            at (run (notes ({ { 16, 32, 40 } }), 44), { 20, 24, 28, 30, 32 }, "MIDI only: riser and crash");
-            at (run (notes ({ { 16.004, 31.8, 40 } }), 44), { 20, 24, 28, 30, 32 }, "MIDI only: a note a little short");
-            at (run (notes ({ { 16, 27, 40 } }), 44), { 20, 24 }, "MIDI only: a note that ends before the bar line, no crash");
-            at (run (notes ({ { 22, 32, 40 } }), 44), { 24, 28, 30, 32 }, "MIDI only: a note from the middle");
-            at (run (notes ({ { 0, 32, 40 } }), 44), { 4, 8, 12, 14, 16, 20, 24, 28, 30, 32 }, "MIDI only: a long note, a crash at every bar line");
-            steps (ri, { { 13, 100 } });
-            at (run (notes ({ { 16, 32, 40 } }), 44), { 18, 24, 26, 28, 32 }, "MIDI only: a riser that ends before the bar line");
+            at (run (notes ({ { 5, 39, 40 } }), 60), { 5, 9, 13, 17, 21, 25, 29, 33, 35, 37 }, "MIDI only: all four count from the start of the note");
+            g.edit ([] (Project& q) { q.corners[0].withFill = false; q.corners[0].every = 1; q.sounds[0] = q.sounds[1] = false; });
+            at (run (notes ({ { 5, 23, 40 } }), 60), { 5, 21 }, "MIDI only: cymbals every bar from the note on");
+            g.edit ([] (Project& q) { q.corners[0].withFill = true; q.sounds[0] = q.sounds[1] = true; q.pattern().steps[0] = {}; });
             steps (ri, { { 15, 100 } });
-            g.edit ([] (Project& q) { q.fill().byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });
+            g.edit ([] (Project& q) { q.byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });
             // what is heard is up to the four buttons, whatever the screen shows, also when the DAW renders
             const std::vector<double> all2 { 0, 20, 24, 28, 30, 32 };
             at (run (none, 40), all2, "all four on");
@@ -1433,11 +1456,37 @@ int main (int argc, char** argv)
                 p.edit ([] (Project& q) { q.fills = {}; });
                 e->showFill (true);
                 ed->setSize (1040, 620);
-                e->fill.byMidi.setToggleState (true, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
-                check (p.project().fill().byMidi && ! e->fill.every[0]->isEnabled(), "Only on MIDI notes: \"every\" is dim");
+                const auto place = e->byMidi.getBounds();
+                e->byMidi.setToggleState (true, juce::dontSendNotification); e->byMidi.onClick(); pump (50);
+                check (p.project().byMidi && e->fill.every[0]->isEnabled(), "Only on MIDI: one switch for all");
                 shoot (juce::String (argv[2]).replace (".png", "-bymidi.png"));
-                e->fill.byMidi.setToggleState (false, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
-                check (! p.project().fill().byMidi && e->fill.every[0]->isEnabled(), "and back");
+                bool there = true;
+                for (int t : { 0, 1, 2, 3 }) { e->showTab (t); there = there && e->byMidi.isVisible() && e->byMidi.getToggleState() && e->byMidi.getBounds() == place; }
+                check (there, "on every page, at the same place");
+                e->showTab (0); shoot (juce::String (argv[2]).replace (".png", "-bymidi0.png"));
+                e->byMidi.setToggleState (false, juce::dontSendNotification); e->byMidi.onClick(); pump (50);
+                check (! p.project().byMidi, "and back");
+                {
+                    // the steps of the drums, by mouse
+                    const auto keep = p.project();
+                    auto& v = e->grid;
+                    const auto now = juce::Time::getCurrentTime();
+                    p.edit ([] (Project& q) { for (int l : { 0, 1, 2 }) q.pattern().steps[(size_t) l] = {}; for (int i : { 2, 3, 4 }) q.pattern().steps[1][(size_t) i] = { 100, 3 }; });
+                    auto ev = [&] (juce::Point<float> to, juce::Point<float> from, bool moved) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), to, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, &v, &v, now, from, now, 1, moved); };
+                    auto drag = [&] (juce::Point<float> a, juce::Point<float> b) { v.mouseDown (ev (a, a, false)); for (int i = 1; a != b && i <= 4; ++i) v.mouseDrag (ev (a + (b - a) * (i / 4.0f), a, true)); v.mouseUp (ev (b, a, a != b)); };
+                    const auto x = [&] (int c) { return v.cell (1, c).getCentre(); };
+                    const auto st = [&] (int l, int c) { return p.project().pattern().steps[(size_t) l][(size_t) c]; };
+                    drag (x (3), x (3).translated (2, 40)); check (st (1, 3).vel == 60 && st (1, 3).roll == 3 && st (0, 3).vel == 0 && st (2, 3).vel == 0, "drums, drag down: softer, the lanes around stay");
+                    p.undo(); check (st (1, 3).vel == 100, "one undo step");
+                    drag (x (3), x (3).translated (0, -20)); check (st (1, 3).vel == 120, "drag up: stronger");
+                    drag (x (3), x (3).translated (0, 300)); check (st (1, 3).vel == 1, "never off that way");
+                    drag (x (3), x (3)); check (st (1, 3).vel == 0 && st (1, 2).vel == 100, "click: off");
+                    drag (x (3), x (3)); check (st (1, 3).vel == 100, "click: on");
+                    drag (x (2), x (4)); check (st (1, 2).vel == 0 && st (1, 3).vel == 0 && st (1, 4).vel == 0, "drag to the side from a hit: off");
+                    drag (x (6), x (8).translated (0, 40)); check (st (1, 6).vel == 100 && st (1, 7).vel == 100 && st (1, 8).vel == 100 && st (2, 8).vel == 0, "from an empty step: on");
+                    p.edit ([&] (Project& q) { q = keep; });
+                }
+                e->showFill (true);
                 ed->setSize (1220, 720);
                 p.edit ([] (Project& q) { q.fills = {}; });
             }

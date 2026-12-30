@@ -147,6 +147,23 @@ local function go()
     r.Main_OnCommand(40029, 0) wait(0.5)
   end
   check(r.CountTracks(0) == 1 and r.CountMediaItems(0) == 1 and r.GetMediaItemInfo_Value(r.GetMediaItem(0, 0), "B_MUTE") == 0, "one undo takes it back, the MIDI plays again")
+  -- "Only on MIDI": one note from 2.3 s to 4.3 s, off the grid
+  r.DeleteTrackMediaItem(r.GetTrack(0, 0), r.GetMediaItem(0, 0))
+  item = r.CreateNewMIDIItemInProj(r.GetTrack(0, 0), 2, 6, false) take = r.GetActiveTake(item)
+  local function ppq(t) return r.MIDI_GetPPQPosFromProjTime(take, t) end
+  r.MIDI_InsertNote(take, false, false, ppq(2.3), ppq(4.3), 0, 62, 100, true) r.MIDI_Sort(take)
+  signal("drag6") waitFor("dropped6")
+  local function first(from, sec)              -- when the plug-in is first heard, seconds of the project
+    r.SetEditCurPos(from, false, false) r.OnPlayButton()
+    local e, at = r.time_precise() + sec, nil
+    while r.time_precise() < e do if not at and r.Track_GetPeakInfo(r.GetTrack(0, 0), 0) > 0.02 then at = r.GetPlayPosition() end coroutine.yield() end
+    r.OnStopButton() wait(0.3) say("       from " .. from .. ": first heard " .. tostring(at)) return at
+  end
+  local a = first(1, 2)
+  check(a and a > 2.25 and a < 2.5, "Only on MIDI: silent up to the note, then at once")
+  local a2 = first(2.65, 0.9)                 -- kicks at 2.3, 2.8, 3.3
+  check(a2 and a2 > 2.7 and a2 < 3.0, "from the middle of the note: in time with its start")
+  check(first(4.4, 1.2) == nil, "silent after it")
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

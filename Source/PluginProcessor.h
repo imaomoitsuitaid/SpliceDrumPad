@@ -1,4 +1,5 @@
 #pragma once
+#include <bitset>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Engine.h"
 #include "Library.h"
@@ -91,6 +92,8 @@ public:
     // What the window showed last, for the next time it opens. Saved with the project, not part of undo.
     struct View { int tab = 0, page = 0, fillPage = 0; std::array<int, 4> slot { { 0, firstLayer, cornerSlot (0, 0), cornerSlot (1, 0) } }; } view;
     ReaperHost reaper;
+    // Where the notes on the track are (REAPER only), so that playback may also begin in the middle of one. Kept up to date while "Only on MIDI" is on.
+    void setDawNotes (std::vector<DawNote>);
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &reaper; }
 
     Library& library;
@@ -145,6 +148,19 @@ private:
     std::atomic<int> freeOnly { 0 }, freeFrom { 0 };
     std::atomic<int> shownStep { -1 }, shownCell { -1 };
     std::atomic<double> lastBpm { 176.0 };
+    // "Only on MIDI": each note is a song of its own, from its start to its end
+    void playByNotes (juce::AudioBuffer<float>&, const Snapshot&, Engine::Transport&, const juce::MidiBuffer&);
+    struct NoteGate
+    {
+        std::bitset<16 * 128> held;
+        bool open = false, running = false;
+        double anchor = 0.0, end = 0.0, expected = 0.0;         // end: only known if the DAW was asked
+        void reset() { held.reset(); open = running = false; }
+    } gate;
+    // REAPER only: where the notes on the track are, for playback that begins in the middle of one
+    using NoteList = std::shared_ptr<const std::vector<DawNote>>;
+    NoteList dawNotes;
+    int noteTimer = 0;
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;
     bool wasFree = false;
     int wasOnly = 0;

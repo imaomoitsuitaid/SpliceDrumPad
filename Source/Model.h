@@ -72,7 +72,6 @@ struct Layer
 // Plays in the last 16ths before every n-th bar line of the song
 struct Fill
 {
-    bool byMidi = false;                                        // plays only while the DAW sends a note, wherever that is, instead of every n bars
     bool stopDrums = true;                                      // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     std::array<Layer, maxLayers> layers;
@@ -184,6 +183,7 @@ struct Project
     float swing = 0.0f, master = 0.0f;                          // 0..1, dB
     double bpm = 176.0;                                         // used while the DAW is stopped; follows the DAW
     bool followHost = true;                                     // play the pattern when the DAW plays
+    bool byMidi = false;                                        // all four sound only while the DAW sends a note, any note, and begin with it: the start of the note is the start of the song
     std::array<bool, numPages> sounds { { true, true, true, true } };           // drums, fill, cymbals, risers: which of them are heard. Nothing but their buttons (and an export) changes it
     bool plays (int page) const                                 // heard, and there is something to hear
     {

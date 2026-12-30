@@ -89,7 +89,6 @@ static int applyFill (Project& p, const Project& from)
     auto& f = p.fill();
     const auto before = f;
     f = from.fills[0];
-    f.byMidi = before.byMidi;
     f.every = juce::jmax (before.every, (f.length + 15) / 16);
     for (auto& l : f.layers) l.sound.mute = l.sound.solo = l.sound.lock = false;
     for (int c = 0; c < numCorners; ++c)                        // (saved by v1.8.0, with cymbals in it)

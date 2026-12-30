@@ -260,10 +260,6 @@ void Engine::reset()
     for (auto& v : voices) v = {};
     expectedPpq = -1.0;
     wasPlaying = false;
-    held.reset();
-    gateOpen = false;
-    gateClosed = -1.0e9;
-    landed = -1000000;
 }
 
 Engine::Voice& Engine::freeVoice()
@@ -418,8 +414,9 @@ void Engine::previewLane (const Snapshot& s, int lane, int cell)
 
 void Engine::fadeAll()
 {
+    for (auto& v : voices) if (v.active && ! v.releasing && (v.isLoop ? v.gain < 0.6f : v.played < 0.001 * sr)) v.active = false;     // only just begun, by a rounding error: as if it had not
     for (auto& v : voices)
-        if (v.active) { v.releasing = true; v.target = 0.0f; v.slope = (float) (1.0 / (0.005 * sr)); }
+        if (v.active) { v.releasing = true; v.target = 0.0f; v.slope = (float) (1.0 / (0.005 * sr)); if (v.isLoop) v.hold = v.rate > 0.0; }
 }
 
 void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
@@ -468,34 +465,6 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
     }
 }
 
-void Engine::findSpans (const juce::MidiBuffer* midi, double from, double ppqPerSample, int fillLength)
-{
-    constexpr double forever = 1.0e12;
-    numSpans = 0;
-    if (gateOpen) spans[numSpans++] = { -forever, forever, gateAnchor, false };
-    if (midi != nullptr)
-        for (const auto meta : *midi)
-        {
-            const auto m = meta.getMessage();
-            const double at = juce::jmax (0, meta.samplePosition), q = from + at * ppqPerSample;
-            auto* last = numSpans > 0 ? &spans[numSpans - 1] : nullptr;
-            const bool was = held.any();
-            if (m.isAllNotesOff() || m.isAllSoundOff()) held.reset();
-            else if (m.isNoteOnOrOff()) held.set ((size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber()), m.isNoteOn());
-            else continue;
-            if (was && held.none() && last != nullptr) { last->to = at; gateClosed = q; }
-            else if (! was && held.any())
-            {
-                if (last != nullptr && last->to >= at - 1.0) { last->to = forever; continue; }        // note to note: it just goes on
-                if (numSpans == spans.size()) continue;
-                const int grid = juce::jmin (16, fillLength);
-                if (q - gateClosed > 0.02) gateAnchor = (juce::int64) std::floor ((q + 0.03) * 4.0 / grid) * grid;        // (a note may come a hair early)
-                spans[numSpans++] = { at, forever, gateAnchor, true };
-            }
-        }
-    gateOpen = held.any() && numSpans > 0 && spans[numSpans - 1].to >= forever;
-}
-
 void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snapshot& s, const Transport& t, const juce::MidiBuffer* midi)
 {
     const auto& p = s.project;
@@ -508,7 +477,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
     std::array<Event, 512> events; size_t num = 0;
     const auto& fill = p.fill();
     const int quietFrom = fill.firstPlaying();
-    if (! t.playing) { held.reset(); gateOpen = false; gateClosed = -1.0e9; gateCell = -1; landed = -1000000; for (auto& c : shownCell) c = -1; }
+    if (! t.playing) { for (auto& c : shownCell) c = -1; }
     double start = t.ppq;                                       // of this block
     if (wasPlaying && ! t.playing) fadeAll();
     if (hadDrums && ! t.drums) for (int i = 0; i < maxLanes; ++i) releaseLane (i, 0);
@@ -526,42 +495,20 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         double from = t.ppq;
         const bool goesOn = wasPlaying && std::abs (from - expectedPpq) < 0.002;
         if (wasPlaying && std::abs (from - expectedPpq) < 0.002) from = expectedPpq;
-        else if (wasPlaying) { fadeAll(); held.reset(); gateOpen = false; gateClosed = -1.0e9; landed = -1000000; }
+        else if (wasPlaying) fadeAll();
         const double to = from + numSamples * ppqPerSample;
         const int steps = p.pattern().numSteps();
         const double patLen = steps * 0.25;
-        const double closedBefore = gateClosed;
-        const auto anchorBefore = gateAnchor;
-        findSpans (midi, from, ppqPerSample, fill.length);
-        const double tolerance = 0.003 * sr;                    // notes and grid may differ by a rounding error
-        const auto cellIn = [&] (const Span& x, juce::int64 k) { return fill.firstCell() + (int) (((k - x.anchor) % fill.length + fill.length) % fill.length); };
-        const auto cellByNote = [&] (juce::int64 k)
-        {
-            const double at = juce::jmax (0.0, ((double) k * 0.25 - from) / ppqPerSample) + tolerance;
-            for (size_t i = 0; i < numSpans; ++i) if (at >= spans[i].from && at < spans[i].to) return cellIn (spans[i], k);
-            return -1;
-        };
-        const bool gate = t.fill && t.gate;
-        const auto nearLine = [&] (const Span& x)               // the note ends on the bar line where the fill ends, or nearly
-        {
-            const double q = (from + x.to * ppqPerSample) * 4.0 - (double) x.anchor, n = std::round (q / fill.length);
-            return n >= 1.0 && std::abs (q - n * fill.length) <= 0.24;
-        };
-        if (t.gate)
-            for (size_t i = 0; i < numSpans; ++i)
-                if (spans[i].to < numSamples && num < events.size()) events[num++] = { (int) spans[i].to, { 0.0, 0.0, -1, nearLine (spans[i]) ? 0 : 1, -1 } };     // the note ends; 1: the risers too
         // cymbals and risers: how often, and whether they go by the fill
         const auto follows = [&] (int c) { return t.cornerEvery == 0 && p.corners[(size_t) c].withFill; };
-        const auto byNote = [&] (int c) { return t.gate && follows (c); };
-        const auto period = [&] (int c) { return (juce::int64) 16 * (t.cornerEvery > 0 ? t.cornerEvery : follows (c) ? fill.every : p.corners[(size_t) c].every); };
+        const auto period = [&] (int c) { return (juce::int64) 16 * (t.cornerEvery > 0 ? t.cornerEvery : follows (c) ? (t.every > 0 ? t.every : fill.every) : p.corners[(size_t) c].every); };
         const auto cornerCell = [&] (int c, juce::int64 k)      // -1: not in that bar
         {
             const auto n = period (c);
-            if (c == 1) return byNote (c) ? (gateCell >= fillCells - cornerCells ? gateCell - (fillCells - cornerCells) : -1) : k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
-            const auto at = byNote (c) ? k - landed : k < (follows (c) ? n : 0) ? -1 : k % n;
+            if (c == 1) return k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
+            const auto at = k < (follows (c) ? n : 0) ? -1 : k % n;
             return at >= 0 && at < cornerCells ? (int) at : -1;
         };
-        gateCell = gate && gateOpen ? cellIn (spans[numSpans - 1], (juce::int64) std::floor (to * 4.0 - 1.0e-6)) : -1;
         for (auto k = (juce::int64) std::floor (from * 4.0) - 1; k <= (juce::int64) std::floor (to * 4.0); ++k)
         {
             auto add = [&] (double offset)
@@ -576,14 +523,6 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             const double grid = (double) k * 0.25;
             if (grid >= from - 1.0e-9 && grid < to - 1.0e-9)
             {
-                if (t.gate)                                     // does a fill reach its bar line here? The note has to last up to it, or nearly
-                {
-                    const double at = (grid - from) / ppqPerSample, nearly = 0.06 / ppqPerSample;
-                    const auto isLine = [&] (juce::int64 anchor) { return k > anchor && (k - anchor) % fill.length == 0; };
-                    bool lands = grid - closedBefore <= 0.06 && isLine (anchorBefore);
-                    for (size_t i = 0; i < numSpans; ++i) lands = lands || (isLine (spans[i].anchor) && spans[i].from < at && spans[i].to >= at - nearly);
-                    if (lands) landed = k;
-                }
                 if (const int c = t.corners[0] ? cornerCell (0, k) : -1; c >= 0)
                 {
                     hits.clear();
@@ -592,7 +531,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     add (grid);
                 }
             }
-            const int cell = ! t.fill ? -1 : gate ? cellByNote (k) : fill.cellAt (k, t.every);
+            const int cell = ! t.fill ? -1 : fill.cellAt (k, t.every);
             if (t.pattern && t.drums && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
@@ -600,25 +539,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                 collectHits (p, (int) (k - cycle * steps), hits);
                 add (cycle * patLen);
             }
-            if (gate)
-            {
-                for (size_t i = 0; i < numSpans; ++i)
-                {
-                    const auto& x = spans[i];
-                    hits.clear();
-                    collectCuts (p, cellIn (x, k), hits);
-                    for (auto& h : hits)
-                    {
-                        const double when = (double) k * 0.25 + h.ppq, at = (when - from) / ppqPerSample;
-                        const bool here = when >= from - 1.0e-9 && when < to - 1.0e-9 && at + tolerance >= x.from && at + tolerance < x.to;
-                        // the note comes a little after the cell began: the cell starts with the note
-                        const bool late = ! here && x.startsHere && h.ppq == 0.0 && at < x.from && x.from - at < 0.125 / ppqPerSample && x.from < x.to;
-                        if ((here || late) && s.audible (h.lane) && num < events.size())
-                            events[num++] = { juce::jlimit (0, numSamples - 1, (int) juce::jmax (at, x.from)), h };
-                    }
-                }
-            }
-            else if (cell >= 0)
+            if (cell >= 0)
             {
                 hits.clear();
                 collectCuts (p, cell, hits);
@@ -641,27 +562,10 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                         events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
                 };
                 const double after = riseEnd (c);               // the bar line, or before it
-                if (! byNote (1))
-                {
-                    const double every = (double) period (1) * 0.25, takes = juce::jmin (every, seconds * perSecond), first = follows (1) ? every + after : 1.0e-6;
-                    double end = (std::floor ((from - after) / every + 1.0e-9) + 1.0) * every + after;
-                    if (! (goesOn && riseOn) && end >= first && end - takes < from) put (from, end);
-                    for (; end - takes < to - 1.0e-9; end += every) if (end >= first && end - takes >= from - 1.0e-9) put (end - takes, end);
-                    continue;
-                }
-                const double every = fill.length * 0.25, takes = juce::jmin (every, seconds * perSecond);
-                for (size_t k = 0; k < numSpans; ++k)
-                {
-                    const auto& x = spans[k];
-                    const double a = (double) x.anchor * 0.25, begins = juce::jmax (from, from + x.from * ppqPerSample);
-                    double line = a + (juce::jmax (0.0, std::floor ((begins - a) / every + 1.0e-9)) + 1.0) * every;
-                    if (x.startsHere && line + after - takes <= begins) { put (begins, line + after); line += every; }
-                    for (; line + after - takes < to - 1.0e-9; line += every)
-                    {
-                        const double when = line + after - takes, at2 = (when - from) / ppqPerSample;
-                        if (when >= from - 1.0e-9 && at2 + tolerance >= x.from && at2 + tolerance < x.to) put (when, line + after);
-                    }
-                }
+                const double every = (double) period (1) * 0.25, takes = juce::jmin (every, seconds * perSecond), first = follows (1) ? every + after : 1.0e-6;
+                double end = (std::floor ((from - after) / every + 1.0e-9) + 1.0) * every + after;
+                if (! (goesOn && riseOn) && end >= first && end - takes < from) put (from, end);
+                for (; end - takes < to - 1.0e-9; end += every) if (end >= first && end - takes >= from - 1.0e-9) put (end - takes, end);
             }
         }
         riseOn = t.corners[1];
@@ -678,9 +582,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         for (; next < num && events[next].offset <= until; ++next)
         {
             const auto& h = events[next].hit;
+            if (events[next].offset > t.lastHit) continue;
             renderTo (events[next].offset);
-            if (h.lane < 0 && h.vel > 0 && p.corners[1].withFill) for (int i = 0; i < maxRows; ++i) releaseLane (cornerSlot (1, i), at);
-            if (h.lane < 0) { for (int i = 0; i < maxLayers; ++i) releaseLane (firstLayer + i, at); for (auto& v : voices) if (v.active && v.isLoop && isLayer (v.lane)) v.hold = v.rate > 0.0; continue; }
             if (h.skip >= 0.0) playRise (s, h.lane, (float) h.vel / 127.0f, h.skip);
             else if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back);
             else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back);
@@ -695,7 +598,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             renderTo (pos);
             if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
             if (! m.isNoteOnOrOff()) continue;
-            if (m.isNoteOn() && (! t.drums || (t.gate && t.playing))) continue;
+            if (m.isNoteOn() && ! t.drums) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
             if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0), t.every) >= quietFrom) continue;
             int note = -1, slice = -1;
@@ -803,8 +706,43 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, const std::vector
     const auto& p = s.project;
     const auto& fill = p.fill();
     const int quietFrom = fill.firstPlaying();
-    const bool fillPlays = p.sounds[1] && fill.stopDrums && ! fill.byMidi;
+    const bool fillPlays = p.sounds[1] && fill.stopDrums;
     std::vector<Hit> hits;
+    if (p.byMidi)
+    {
+        // then they do not play single sounds: the pattern runs from the start of each to its end
+        std::vector<std::pair<double, double>> spans;
+        for (auto& n : notes)
+        {
+            const double end = n.ppq + n.length;
+            if (! spans.empty() && n.ppq - spans.back().first < chordTime) { spans.back().second = juce::jmax (spans.back().second, end); continue; }
+            const double held = spans.empty() ? 0.0 : spans.back().second;
+            if (! spans.empty()) spans.back().second = juce::jmin (held, n.ppq);
+            spans.push_back ({ n.ppq, held > n.ppq ? juce::jmax (held, end) : end });
+        }
+        std::vector<Clip> out;
+        for (auto& x : spans)
+        {
+            hits.clear();
+            const double length = x.second - x.first;
+            for (int k = 0; k * 0.25 < length - 1.0e-6; ++k)
+            {
+                if (fillPlays && fill.cellAt (k) >= quietFrom) continue;
+                const auto n = hits.size();
+                collectHits (p, k % p.pattern().numSteps(), hits);
+                for (auto i = n; i < hits.size(); ++i) hits[i].ppq += (k - k % p.pattern().numSteps()) * 0.25;
+            }
+            for (auto c : clipsOf (s, bpm, hits))
+            {
+                const double left = (length - c.ppq) * 60.0 / bpm;
+                if (left <= 0.0005) continue;
+                if (c.seconds > left) { c.seconds = left; c.cut = true; }
+                c.ppq += x.first;
+                out.push_back (c);
+            }
+        }
+        return out;
+    }
     for (auto& n : notes)
     {
         int lane, slice;

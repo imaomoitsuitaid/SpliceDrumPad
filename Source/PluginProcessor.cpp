@@ -462,6 +462,7 @@ void SpliceDrumPadProcessor::timerCallback()
         sendChangeMessage();
     }
     seenBpm = bpm;
+    if (reaper.available() && proj.byMidi && ++noteTimer % 5 == 1) setDawNotes (reaper.readTrack().notes);
     const juce::ScopedLock sl (modelLock);
     graveyard.erase (std::remove_if (graveyard.begin(), graveyard.end(), [] (auto& p) { return p.use_count() == 1; }), graveyard.end());
 }
@@ -551,10 +552,7 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     freeOnly = only;
     Engine::Transport t { false, ppq, bpm, s->project.followHost, sounds[1], sounds[0] };
     for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = s->project.plays (c + 2);
-    bool byFill = sounds[1];
-    for (int c = 0; c < numCorners; ++c) byFill = byFill || (t.corners[(size_t) c] && corners[(size_t) c].withFill);
     t.playing = playing && (s->project.followHost || sounds[1] || t.corners[0] || t.corners[1]);
-    t.gate = fill.byMidi && playing && byFill;
     if (free)
     {
         // one page alone goes round, and it starts at once. Cymbals: every two bars. Risers: from the start of the longest, then a bar of rest
@@ -579,14 +577,100 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
     wasFree = free;
     wasOnly = only;
-    engine.process (buffer, n, *s, t, &midi);
+    if (playing && s->project.byMidi) playByNotes (buffer, *s, t, midi);
+    else { gate.reset(); engine.process (buffer, n, *s, t, &midi); }
     midi.clear();
     buffer.applyGain (juce::Decibels::decibelsToGain (s->project.master, -60.0f));
 
     const auto k = (juce::int64) std::floor (t.ppq * 4.0);
     const int steps = s->project.pattern().numSteps();
     shownStep = t.playing && t.pattern ? (int) (((k % steps) + steps) % steps) : -1;
-    shownCell = t.playing && t.gate ? engine.gateCell.load() : t.playing && t.fill ? fill.cellAt (k, t.every) : -1;
+    shownCell = t.playing && t.fill ? fill.cellAt (k, t.every) : -1;
+}
+
+void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, const Snapshot& s, Engine::Transport& t, const juce::MidiBuffer& midi)
+{
+    const int n = buffer.getNumSamples();
+    const double start = t.ppq, perSample = t.bpm / 60.0 / sr;
+    t.pattern = true;
+    double lead = 0.0;
+    if (! s.project.plays (0) && s.project.plays (1))            // a fill without drums does not wait for the end of its bars
+    {
+        const auto& f = s.project.fill();
+        t.every = (f.length + 15) / 16;
+        lead = t.every * 4.0 - f.length * 0.25;
+    }
+    NoteList known;
+    { const juce::SpinLock::ScopedTryLockType sl (commandLock); if (sl.isLocked()) known = dawNotes; }
+    // the note that sounds at this place, if it began earlier
+    const auto findBegun = [&] (double q) -> const DawNote*
+    {
+        const DawNote* found = nullptr;
+        if (known != nullptr) for (auto& x : *known) if (x.ppq < q - 0.01 && x.ppq + x.length > q + 0.01) found = &x;
+        return found;
+    };
+    int at = 0;
+    // stops: a note ends or begins there. A step at that very place belongs to what comes then, not to what ends
+    const auto playTo = [&] (int to, bool stops)
+    {
+        while (at < to)
+        {
+            int end = to;
+            const bool ends = gate.open && gate.end > 0.0 && start + to * perSample >= gate.end;
+            if (ends) end = juce::jlimit (at, to, (int) std::ceil ((gate.end - start) / perSample - 1.0e-6));
+            if (end > at)
+            {
+                juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), at, end - at);
+                t.playing = gate.open;
+                t.ppq = juce::jmax (0.0, start + at * perSample - gate.anchor) + lead;
+                t.lastHit = end - at - 1 - (stops || ends ? juce::roundToInt (0.001 * sr) : 0);
+                engine.process (part, end - at, s, t, nullptr);
+                at = end;
+            }
+            if (ends) { gate.open = false; gate.held.reset(); gate.end = 0.0; }
+        }
+    };
+    const bool jumped = ! gate.running || std::abs (start - gate.expected) > 0.002;
+    if (jumped)
+    {
+        gate.reset();
+        gate.end = 0.0;
+        if (auto* x = findBegun (start)) { gate.open = true; gate.anchor = x->ppq; gate.end = x->ppq + x->length; }
+    }
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        int pos = juce::jlimit (0, n - 1, meta.samplePosition);
+        if (m.isAllNotesOff() || m.isAllSoundOff()) { playTo (pos, true); gate.held.reset(); gate.open = false; continue; }
+        if (! m.isNoteOnOrOff()) continue;
+        if (m.isNoteOff()) pos = juce::jmax (at, pos - 3);      // (the place of a note is rounded: nothing of what comes on that step may slip through)
+        const auto key = (size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber());
+        playTo (pos, m.isNoteOn() ? ! gate.open || start + pos * perSample - gate.anchor >= chordTime : gate.held.count() == 1 && gate.held.test (key));
+        gate.held.set (key, m.isNoteOn());
+        if (m.isNoteOn())
+        {
+            const double q = start + pos * perSample;
+            if (jumped && gate.open && gate.end > 0.0 && pos * 1000.0 < 5.0 * sr && findBegun (q) != nullptr) continue;     // only told again, because playback began in the middle of it
+            if (gate.open && q - gate.anchor < chordTime) continue;
+            gate.open = true;
+            gate.anchor = q;
+            gate.end = 0.0;
+        }
+        else if (gate.held.none()) { gate.open = false; gate.end = 0.0; }
+    }
+    playTo (n, false);
+    gate.running = true;
+    gate.expected = start + n * perSample;
+    t.playing = gate.open;
+}
+
+void SpliceDrumPadProcessor::setDawNotes (std::vector<DawNote> notes)
+{
+    NoteList list = notes.empty() ? nullptr : std::make_shared<const std::vector<DawNote>> (std::move (notes));
+    const juce::ScopedLock sl (modelLock);
+    if (dawNotes != nullptr) keepAlive (dawNotes);
+    const juce::SpinLock::ScopedLockType sl2 (commandLock);
+    dawNotes = list;
 }
 
 // ---- state ------------------------------------------------------------------

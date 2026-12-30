@@ -596,7 +596,7 @@ void SpliceDrumPadEditor::Grid::paint (juce::Graphics& g)
 void SpliceDrumPadEditor::Grid::mouseDown (const juce::MouseEvent& e)
 {
     const auto spot = find (e.getPosition());
-    painting = false; velStep = -1;
+    painting = holding = false; velStep = -1;
     if (spot.lane < 0) return;
     if (spot.zone == steps)
     {
@@ -610,10 +610,11 @@ void SpliceDrumPadEditor::Grid::mouseDown (const juce::MouseEvent& e)
             if (old.vel > 0) { velStep = spot.step; velStart = old.vel; }
             return;
         }
-        painting = true;
         erasing = old.vel > 0;
-        ed.proc.edit ([&] (Project& p) { p.pattern().steps[(size_t) spot.lane][(size_t) spot.step] = erasing ? Step {} : Step { 100, 1 }; }, "paint");
-        if (! erasing && ed.proc.playingStep() < 0) ed.proc.previewLane (spot.lane);
+        if (erasing) { holding = true; velStart = old.vel; return; }    // a click: off. Up or down: strength. To the side: off, and those it passes
+        painting = true;
+        ed.proc.edit ([&] (Project& p) { p.pattern().steps[(size_t) spot.lane][(size_t) spot.step] = Step { 100, 1 }; }, "paint");
+        if (ed.proc.playingStep() < 0) ed.proc.previewLane (spot.lane);
         return;
     }
     if (e.mods.isPopupMenu()) { ed.selectLane (spot.lane); laneMenu (spot.lane); return; }
@@ -641,6 +642,13 @@ void SpliceDrumPadEditor::Grid::mouseDown (const juce::MouseEvent& e)
 
 void SpliceDrumPadEditor::Grid::mouseDrag (const juce::MouseEvent& e)
 {
+    if (holding)
+    {
+        const int x = std::abs (e.getDistanceFromDragStartX()), y = std::abs (e.getDistanceFromDragStartY());
+        if (juce::jmax (x, y) < 5) return;
+        holding = false;
+        if (y > x) velStep = lastPainted; else { painting = true; eraseHeld(); }
+    }
     if (velStep >= 0)
     {
         const int v = juce::jlimit (1, 127, velStart - e.getDistanceFromDragStartY());
@@ -663,7 +671,18 @@ void SpliceDrumPadEditor::Grid::mouseDrag (const juce::MouseEvent& e)
     }, "paint");
 }
 
-void SpliceDrumPadEditor::Grid::mouseUp (const juce::MouseEvent&) { painting = false; velStep = -1; ed.proc.endGroup(); }
+void SpliceDrumPadEditor::Grid::eraseHeld()
+{
+    ed.proc.edit ([&] (Project& p) { p.pattern().steps[(size_t) paintLane][(size_t) lastPainted] = {}; }, "paint");
+}
+
+void SpliceDrumPadEditor::Grid::mouseUp (const juce::MouseEvent&)
+{
+    if (holding) eraseHeld();
+    painting = holding = false;
+    velStep = -1;
+    ed.proc.endGroup();
+}
 
 void SpliceDrumPadEditor::Grid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
@@ -687,7 +706,7 @@ juce::String SpliceDrumPadEditor::Grid::getTooltip()
         case lock:  return "Locked: random never changes this sound";
         case mute:  return "Mute";
         case solo:  return "Solo";
-        case steps: return "Click / drag: on, off.  Mouse wheel: strength.  Right-click: rolls";
+        case steps: return "Click, drag to the side: on, off.  Drag up or down on a hit (or mouse wheel): strength.  Right-click: rolls";
         case none:  break;
     }
     return {};
@@ -769,7 +788,7 @@ static void paintAddRow (juce::Graphics&, juce::Rectangle<int>, juce::Rectangle<
 
 SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
 {
-    for (juce::Component* c : { (juce::Component*) &stopDrums, (juce::Component*) &byMidi, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &copyRow, (juce::Component*) &removeRow,
+    for (juce::Component* c : { (juce::Component*) &stopDrums, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &copyRow, (juce::Component*) &removeRow,
                                 (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel }) addAndMakeVisible (c);
     for (int i = 0; i < numFills; ++i)
     {
@@ -813,13 +832,6 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     }
     stopDrums.setTooltip ("On: the drums stop where the first layer starts to play.  Off: the pattern goes on underneath");
     stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
-    byMidi.setTooltip ("On: put a MIDI item on the track of this plug-in. The fill is heard only while there is a note, any note, instead of every few bars. It starts from the bar line and goes round if the note is longer. While the DAW plays, notes then play no drums.");
-    byMidi.onClick = [this]
-    {
-        const bool b = byMidi.getToggleState();
-        ed.proc.edit ([b] (Project& p) { p.fill().byMidi = b; });
-        ed.message (b ? "The fill now plays only where there are MIDI notes on this track, as long as they last" : "The fill plays every few bars again");
-    };
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
     lengthLabel.setText ("Length", juce::dontSendNotification);
@@ -855,11 +867,8 @@ void SpliceDrumPadEditor::FillView::refresh()
     for (int i = 0; i < every.size(); ++i) every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification);
     for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
     stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
-    byMidi.setToggleState (f.byMidi, juce::dontSendNotification);
-    for (auto* b : every) b->setEnabled (! f.byMidi);
     copyRow.setEnabled (rows() < maxLayers);
     removeRow.setEnabled (rows() > 1 || ! f.empty());
-    for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! f.byMidi);
     const auto snap = ed.proc.getSnapshot();
     for (int i = 0; i < maxLayers; ++i)
     {
@@ -894,7 +903,6 @@ void SpliceDrumPadEditor::FillView::resized()
     for (auto* b : lengths) { b->setBounds (a.removeFromLeft (62)); a.removeFromLeft (3); }
     a.removeFromLeft (14);
     stopDrums.setBounds (a.removeFromLeft (196));
-    byMidi.setBounds (a.removeFromLeft (156));
     a = r.removeFromBottom (24);
     auto b2 = a.removeFromLeft (headWidth - 10).withTrimmedRight (8);
     copyRow.setBounds (b2.removeFromLeft (92)); b2.removeFromLeft (4);
@@ -1999,6 +2007,14 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &randomAll, (juce::Component*) &templates, (juce::Component*) &clearSteps, (juce::Component*) &clearAll, (juce::Component*) &addLane, (juce::Component*) &swing, (juce::Component*) &master,
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
+    addAndMakeVisible (byMidi);
+    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step, and stop where it ends. \"every\" counts from the start of the note.");
+    byMidi.onClick = [this]
+    {
+        const bool b = byMidi.getToggleState();
+        proc.edit ([b] (Project& q) { q.byMidi = b; });
+        message (b ? "Everything now plays only where there is a MIDI note on this track, from the first step, as long as it lasts" : "Everything plays along with the DAW again");
+    };
     addChildComponent (existing);
     addChildComponent (midiToTracks);
     midiToTracks.setTooltip ("Reads the MIDI items on the track of this plug-in and puts your samples at the places of the notes: a track per sound, an item per hit. The MIDI items stay there, muted. With \"On existing tracks\": on tracks named like the sounds (Kick, Snare...), new ones for the rest. Ctrl+Z in REAPER takes it back.");
@@ -2246,6 +2262,8 @@ void SpliceDrumPadEditor::refresh()
     master.slider.setValue (p.master, juce::dontSendNotification);
     swing.slider.updateText(); master.slider.updateText();
     follow.setToggleState (p.followHost, juce::dontSendNotification);
+    follow.setEnabled (! p.byMidi);
+    byMidi.setToggleState (p.byMidi, juce::dontSendNotification);
     undo.setEnabled (proc.canUndo());
     redo.setEnabled (proc.canRedo());
     addLane.setEnabled (p.lanes.size() < (size_t) maxLanes);
@@ -2404,16 +2422,17 @@ void SpliceDrumPadEditor::layOutMidi()
     const auto tracks = proc.exportItems (midi.notes);
     if (tracks.empty()) { message ("These notes play none of the sounds here: the first lane is C2 (36), the next one C#2, loops from C4 (60)", true); return; }
     const auto& p = proc.project();
-    const bool forTheFill = p.fill().byMidi && p.sounds[1];      // then the notes do not play the drums, but the fill needs them
-    const auto result = proc.reaper.placeOnTracks (tracks, midi, ! existing.getToggleState(), ! forTheFill, "Splice Drum Pad: MIDI as items", [this]
+    // with "Only on MIDI" the notes are also needed by the others: then the drums are switched off instead
+    const bool needed = p.byMidi && (p.plays (1) || p.plays (2) || p.plays (3));
+    const auto result = proc.reaper.placeOnTracks (tracks, midi, ! existing.getToggleState(), ! needed, "Splice Drum Pad: MIDI as items", [this, needed]
     {
-        if (proc.project().followHost) proc.edit ([] (Project& q) { q.followHost = false; });
+        if (needed || proc.project().followHost) proc.edit ([needed] (Project& q) { q.followHost = false; if (needed) q.sounds[0] = false; });
     });
     if (result != ReaperHost::Result::done) { message ("REAPER did not take the items", true); return; }
     int n = 0;
     for (auto& t : tracks) n += (int) t.items.size();
     message (juce::String (n) + (n == 1 ? " hit on " : " hits on ") + juce::String (tracks.size()) + (tracks.size() == 1 ? " track. " : " tracks. ")
-             + (forTheFill ? "The MIDI stays on, for the fill." : "The MIDI is muted, so nothing sounds twice."));
+             + (needed ? "The drums are switched off here (the speaker), so nothing sounds twice." : "The MIDI is muted, so nothing sounds twice."));
 }
 
 void SpliceDrumPadEditor::randomSounds()
@@ -2544,7 +2563,9 @@ void SpliceDrumPadEditor::resized()
     line1.removeFromLeft (176);
     play.setBounds (line1.removeFromLeft (70)); line1.removeFromLeft (8);
     bpm.setBounds (line1.removeFromLeft (104)); line1.removeFromLeft (4);
-    follow.setBounds (line1.removeFromLeft (122)); line1.removeFromLeft (8);
+    auto checks = line1.removeFromLeft (128).withY (4).withHeight (44);
+    follow.setBounds (checks.removeFromTop (22));
+    byMidi.setBounds (checks);
     stemsChip.setBounds (line1.removeFromRight (138).withHeight (34)); line1.removeFromRight (6);
     wavChip.setBounds (line1.removeFromRight (112).withHeight (34)); line1.removeFromRight (6);
     midiChip.setBounds (line1.removeFromRight (130).withHeight (34));

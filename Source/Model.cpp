@@ -205,8 +205,10 @@ juce::ValueTree Project::toTree() const
         c.setProperty ("byMidi", f.byMidi, nullptr);
         c.setProperty ("every", f.every, nullptr);
         c.setProperty ("length", f.length, nullptr);
-        for (auto& l : f.layers)
+        c.setProperty ("shown", f.numLayers(), nullptr);
+        for (int k = 0; k < f.numLayers(); ++k)
         {
+            const auto& l = f.layers[(size_t) k];
             auto y = soundToTree (l.sound, "Layer");
             auto write = [&] (const char* name, const auto& all)
             {
@@ -263,6 +265,7 @@ Project Project::fromTree (const juce::ValueTree& t)
             f.on = c["on"];
             f.stopDrums = c.getProperty ("stopDrums", true);
             f.byMidi = c["byMidi"];
+            f.shown = juce::jlimit (1, maxLayers, (int) c["shown"]);     // (before v1.7.0 there were always four: those with a sound show)
             const int every = c["every"], length = c["length"];
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;

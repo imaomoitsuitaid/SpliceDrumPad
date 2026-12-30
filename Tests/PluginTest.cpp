@@ -779,7 +779,10 @@ int main (int argc, char** argv)
                 click (e->fill, e->fill.row (layer).withWidth (60).getCentre().toFloat());
                 for (auto& s2 : p.library.items()) if (s2.file.getFileName().containsIgnoreCase (name)) { const auto copy = s2; e->useSample (copy, e->selected); return; }
             };
-            pick (0, "fill"); pick (1, "snare"); pick (2, "loop");
+            check (e->fill.rows() == 1 && ! e->fill.addRow.getBounds().isEmpty(), "a new fill has one layer");
+            pick (0, "fill"); e->fill.addRow.onClick();
+            check (e->fill.rows() == 2 && e->selected == firstLayer + 1, "+ Layer adds one and selects it");
+            pick (1, "snare"); e->fill.addRow.onClick(); pick (2, "loop");
             check (! p.project().fill().layers[0].sound.path.isEmpty() && ! p.project().fill().layers[1].sound.path.isEmpty() && p.project().lanes[1].path == lanePath, "sounds go to the layers, not to the lanes");
             p.chop (0, SpliceDrumPadProcessor::Chop::random);
             p.chop (2, SpliceDrumPadProcessor::Chop::stutter);
@@ -1151,7 +1154,7 @@ int main (int argc, char** argv)
                 const auto as = [] (std::unique_ptr<juce::AudioProcessorEditor>& w) { return dynamic_cast<E*> (w.get()); };
                 auto w = open (q);
                 check (! as (w)->inFill() && as (w)->browser.isVisible(), "a new one opens with the drums");
-                as (w)->fillTab.onClick(); as (w)->selectLane (firstLayer + 2); as (w)->patternsTab.onClick();
+                as (w)->fillTab.onClick(); q.addLayer(); q.addLayer(); as (w)->selectLane (firstLayer + 2); as (w)->patternsTab.onClick();
                 w.reset(); w = open (q);
                 check (as (w)->inFill() && as (w)->fillPresets.isVisible() && as (w)->selected == firstLayer + 2 && as (w)->fillTab.getToggleState() && as (w)->patternsTab.getToggleState(), "closed on the Fill page, it opens there again");
                 juce::MemoryBlock m; q.getStateInformation (m);
@@ -1223,6 +1226,62 @@ int main (int argc, char** argv)
                 e->fill.byMidi.setToggleState (false, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
                 check (! p.project().fill().byMidi && e->fill.every[0]->isEnabled(), "and back");
                 ed->setSize (1220, 720);
+                p.edit ([] (Project& q) { q.fills = {}; });
+            }
+            {
+                // ---- layers: add, copy, remove ----
+                using V = SpliceDrumPadEditor::FillView;
+                p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 0; });
+                e->showFill (true);
+                const auto fillNow = [&] { return p.project().fill(); };
+                p.setLaneSample (firstLayer, ph);
+                p.chop (0, SpliceDrumPadProcessor::Chop::random);
+                p.edit ([] (Project& q) { auto& s = q.fill().layers[0].sound; s.pan = 0.5f; s.volume = -3.0f; });
+                e->fill.addRow.onClick(); p.setLaneSample (firstLayer + 1, sn);
+                const auto a = fillNow();
+                e->selectLane (firstLayer); e->fill.copyRow.onClick();
+                auto b = fillNow();
+                check (b.numLayers() == 3 && e->selected == firstLayer + 1 && b.layers[1].cuts == a.layers[0].cuts && b.layers[1].sound.path == a.layers[0].sound.path && b.layers[1].sound.pan == 0.5f && b.layers[2].sound.path == a.layers[1].sound.path && b.layers[2].cuts == a.layers[1].cuts, "Copy layer: the same again right below, the others move down");
+                pump (50);
+                juce::AudioBuffer<float> one, two;
+                renderFill (*p.getSnapshot(), 140, sr, 0, one); renderFill (*p.getSnapshot(), 140, sr, 1, two);
+                check (one.getMagnitude (0, one.getNumSamples()) > 0.01f && difference (one, two) < 1.0e-6f, "and it sounds the same");
+                p.undo();
+                check (fillNow().numLayers() == 2 && fillNow().layers[1].sound.path == a.layers[1].sound.path, "one undo step");
+                e->selectLane (firstLayer); e->fill.removeRow.onClick();
+                b = fillNow();
+                check (b.numLayers() == 1 && b.layers[0].sound.path == a.layers[1].sound.path && b.layers[1].sound.path.isEmpty() && e->selected == firstLayer, "Remove: the ones below move up");
+                p.undo();
+                while (e->fill.addRow.isEnabled() && e->fill.rows() < maxLayers) e->fill.addRow.onClick();
+                pump (50);
+                check (fillNow().numLayers() == maxLayers && ! e->fill.addRow.isEnabled() && ! e->fill.copyRow.isEnabled() && p.addLayer() == -1 && p.duplicateLayer (0) == -1, "full at " + juce::String (maxLayers));
+                p.setLaneSample (firstLayer + maxLayers - 1, sn); pump (50);
+                ed->setSize (1040, 620); pump (50);
+                bool fits = e->fill.row (maxLayers - 1).getBottom() <= e->fill.addRow.getY();
+                for (int l = 0; l < maxLayers; ++l) { const auto s2 = e->fill.find (e->fill.icon (l, V::mute).getCentre()); fits = fits && s2.layer == l && s2.zone == V::mute; }
+                check (fits, "all of them fit in the smallest window");
+                shoot (juce::String (argv[2]).replace (".png", "-layers8.png"));
+                ed->setSize (1220, 720); pump (50);
+                shoot (juce::String (argv[2]).replace (".png", "-layers8big.png"));
+                renderFill (*p.getSnapshot(), 140, sr, maxLayers - 1, one);
+                check (one.getMagnitude (0, one.getNumSamples()) > 0.01f, "the last one sounds");
+                const auto again = Project::fromTree (p.project().toTree()).fill();
+                check (again.numLayers() == maxLayers && again.layers[7].sound.path == sn.file.getFullPathName(), "saved with the project");
+                e->selectLane (firstLayer + maxLayers - 1);
+                while (e->fill.rows() > 1) e->fill.removeRow.onClick();
+                check (e->selected == firstLayer && fillNow().layers[0].cuts == a.layers[0].cuts, "back to one");
+                e->fill.removeRow.onClick();
+                check (fillNow().empty() && fillNow().numLayers() == 1 && fillNow().layers[0].cuts == Layer().cuts, "the last one is emptied");
+                p.undo();
+                check (p.copyLayerTo (0, 2) == 0 && p.project().fills[2].layers[0].cuts == a.layers[0].cuts && p.project().fills[2].length == a.length && p.project().currentFill == 0, "copied to another fill");
+                p.undo();
+                // projects from before: four layers in the file, the empty ones at the end do not show
+                auto t = p.project().toTree();
+                auto old = t.getChildWithName ("Fill"); old.removeProperty ("shown", nullptr);
+                while (old.getNumChildren() < 4) old.appendChild (Project().toTree().getChildWithName ("Fill").getChild (0).createCopy(), nullptr);
+                check (Project::fromTree (t).fill().numLayers() == 1, "older project: only the layers in use");
+                old.getChild (2).setProperty ("path", sn.file.getFullPathName(), nullptr);
+                check (Project::fromTree (t).fill().numLayers() == 3 && Project::fromTree (t).fill().layers[2].sound.path.isNotEmpty(), "older project: a gap stays");
                 p.edit ([] (Project& q) { q.fills = {}; });
             }
             // ---- fill presets ----

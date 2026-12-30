@@ -30,6 +30,11 @@ public:
     void setLoop (int slot, bool);
     enum class Chop { plain, random, stutter };
     void chop (int layer, Chop);
+    // Rows of the fill you see. They give back the layer to select, -1 = no room
+    int addLayer();
+    int duplicateLayer (int layer);                             // sound, settings and cuts, right below
+    int copyLayerTo (int layer, int otherFill);                 // the layer it went to
+    int removeLayer (int layer);
     bool shuffle (int layer);                                   // the cuts of this layer in another order. false: nothing to move
     bool resetOrder (int layer);                                // as before shuffling, or as recorded. false: it is already
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none

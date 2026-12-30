@@ -178,6 +178,11 @@ public:
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
         juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" }, clearAll { "Clear fill" };
+        juce::TextButton addRow { "+ Layer" }, copyRow { "Copy layer" }, removeRow { "Remove" };
+        int rows() const { return ed.proc.project().fill().numLayers(); }
+        void chose (int layer, const juce::String& done);       // after adding, copying or removing one
+        void copyLayer (int layer);
+        void removeLayer (int layer);
         juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell

@@ -149,6 +149,43 @@ void SpliceDrumPadProcessor::chop (int layer, Chop how)
     });
 }
 
+int SpliceDrumPadProcessor::addLayer()
+{
+    const int n = proj.fill().numLayers();
+    if (n >= maxLayers) return -1;
+    edit ([n] (Project& p) { p.fill().insert (n, {}); });
+    return n;
+}
+
+int SpliceDrumPadProcessor::duplicateLayer (int layer)
+{
+    if (proj.fill().numLayers() >= maxLayers) return -1;
+    edit ([layer] (Project& p) { auto& f = p.fill(); const auto l = f.layers[(size_t) layer]; f.insert (layer + 1, l); });
+    return layer + 1;
+}
+
+int SpliceDrumPadProcessor::copyLayerTo (int layer, int otherFill)
+{
+    const auto& to = proj.fills[(size_t) otherFill];
+    int at = 0;
+    while (at < maxLayers && to.layers[(size_t) at].sound.path.isNotEmpty()) ++at;
+    if (at >= maxLayers) return -1;
+    edit ([=] (Project& p)
+    {
+        const auto& from = p.fill();
+        auto& f = p.fills[(size_t) otherFill];
+        if (f.empty()) { f.length = from.length; f.every = juce::jmax (f.every, (f.length + 15) / 16); f.on = true; }
+        f.layers[(size_t) at] = from.layers[(size_t) layer];
+    });
+    return at;
+}
+
+int SpliceDrumPadProcessor::removeLayer (int layer)
+{
+    edit ([layer] (Project& p) { p.fill().remove (layer); });
+    return juce::jmin (layer, proj.fill().numLayers() - 1);
+}
+
 bool SpliceDrumPadProcessor::shuffle (int layer)
 {
     auto f = proj.fill();

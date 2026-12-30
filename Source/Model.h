@@ -19,7 +19,7 @@ inline const char* kindName (Kind k)
 }
 
 // The layers of a fill are lanes too. Their place among all sounds ("slot") comes after the lanes and the preview.
-constexpr int numFills = 4, maxLayers = 4, fillCells = 32;
+constexpr int numFills = 4, maxLayers = 8, fillCells = 32;
 constexpr int maxLanes = 12, numPatterns = 8, maxSteps = 64, firstNote = 36;
 // Over MIDI the 16ths of a loop are notes from C4 (60) up, above the drums; see Snapshot::loopSpot().
 constexpr int firstLoopNote = 60, loopNotes = 64;
@@ -74,6 +74,29 @@ struct Fill
     bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     std::array<Layer, maxLayers> layers;
+    int shown = 1;                                              // rows on the screen, at least; one with a sound always shows
+    int numLayers() const
+    {
+        int n = juce::jlimit (1, maxLayers, shown);
+        for (int i = n; i < maxLayers; ++i) if (layers[(size_t) i].sound.path.isNotEmpty()) n = i + 1;
+        return n;
+    }
+    bool insert (int at, const Layer& l)                        // false: no room
+    {
+        const int n = numLayers();
+        if (n >= maxLayers) return false;
+        for (int i = n; i > at; --i) layers[(size_t) i] = layers[(size_t) i - 1];
+        layers[(size_t) at] = l;
+        shown = n + 1;
+        return true;
+    }
+    void remove (int at)
+    {
+        const int n = numLayers();
+        for (int i = at; i + 1 < maxLayers; ++i) layers[(size_t) i] = layers[(size_t) i + 1];
+        layers[(size_t) maxLayers - 1] = {};
+        shown = juce::jmax (1, n - 1);
+    }
     int firstCell() const { return fillCells - length; }
     bool empty() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
     // The drums go on until the first cell that plays something

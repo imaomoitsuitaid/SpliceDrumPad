@@ -21,7 +21,7 @@ def describe():             # what is on the screen, for the log
 def answer():               # REAPER's own questions on a fresh install
     wanted = ["&Yes"], ["Still Evaluating", "OK", "&OK", "Close", "Cancel", "&No"]
     for h, title, cls in windows():
-        if cls != "#32770": continue
+        if cls != "#32770" or "Render" in title: continue
         if title.startswith("About REAPER"): u.ShowWindow(h, 0); continue        # its countdown stands still, so it is hidden
         buttons = [c for c in windows(h) if c[2] == "Button"]
         for name in wanted[0 if "Portable" in title else 1]:

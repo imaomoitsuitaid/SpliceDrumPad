@@ -179,9 +179,21 @@ public:
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
-        int moveLayer = -1, moveFrom = -1, movedBy = 0;         // a cut (with Shift the whole layer) being dragged to the side
-        bool moveAll = false, moveCopy = false;
-        std::array<Cut, fillCells> beforeMove {};
+        // Several selected cells: Ctrl + click one by one, Shift + click all up to there, also over several layers. One bit per cell.
+        using Cells = std::array<juce::uint32, maxLayers>;
+        Cells picked {};
+        static bool has (const Cells& p, int layer, int cell) { return (p[(size_t) layer] >> cell & 1u) != 0; }
+        static void put (Cells& p, int layer, int cell, bool yes = true) { auto& m = p[(size_t) layer]; m = yes ? m | 1u << cell : m & ~(1u << cell); }
+        bool several() const { for (auto m : picked) if (m != 0) return true; return false; }
+        Cells targets() const;                                  // the selected cells that play something
+        void clearPicked() { picked = {}; anchorLayer = anchorCell = -1; }
+        int anchorLayer = -1, anchorCell = -1;                  // where a Shift + click starts
+        // Selected cuts being dragged to the side
+        int moveLayer = -1, moveFrom = -1, movedBy = 0;
+        bool moveCopy = false, hasMoved = false, pickOff = false, pickOne = false;       // pickOff, pickOne: what the click does if it does not become a drag
+        Cells moving {}, pickedBefore {};
+        std::array<std::array<Cut, fillCells>, maxLayers> beforeMove {};
+        void startMove (Spot);
         void moveCuts (const juce::MouseEvent&);
         std::array<float, maxLayers> light {};
         std::array<int, maxLayers> seen {};

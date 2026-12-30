@@ -26,6 +26,7 @@ struct ReaperTrackItems
 class ReaperHost : public juce::VST3ClientExtensions
 {
 public:
+    ~ReaperHost() override;
     void setIHostApplication (Steinberg::FUnknown*) override;
     bool available() const { return ready; }
 
@@ -35,8 +36,19 @@ public:
     // Items from the mouse position (on the grid if snapping is on). One undo step.
     Result dropAtMouse (const std::vector<ReaperTrackItems>&, bool onNewTracks, const juce::String& undoName, const std::function<void()>& alsoInThisStep);
 
+    // The notes in the MIDI items of the track this plug-in is on, as REAPER plays them: loops repeated, muted ones left out.
+    struct TrackMidi { void* track = nullptr; std::vector<void*> items; std::vector<DawNote> notes; };
+    TrackMidi readTrack() const;
+    // At the places of those notes, on new tracks right below that track; or on tracks there are with the names of the sounds, new ones for the rest.
+    // muteMidi: the items it came from. One undo step.
+    Result placeOnTracks (const std::vector<ReaperTrackItems>&, const TrackMidi&, bool onNewTracks, bool muteMidi, const juce::String& undoName, const std::function<void()>& alsoInThisStep);
+
 private:
+    struct Free { void* track; juce::String name; int number; };
+    std::vector<Free> freeTracks() const;                       // those without an instrument: audio there would not be heard
+    Result place (const std::vector<ReaperTrackItems>&, const std::vector<void*>& places, int index, double qn, const juce::String& undoName, const std::function<void()>& alsoInThisStep);
     bool ready = false;
+    void* host = nullptr;                                       // REAPER's side of this very plug-in
     struct Functions;
     std::shared_ptr<Functions> f;
 };

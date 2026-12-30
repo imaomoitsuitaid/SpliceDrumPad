@@ -84,6 +84,7 @@ public:
     juce::StringArray exportLayers();
     // For REAPER: one track per lane (or layer of the fill), one item per hit, straight from the sample files.
     std::vector<ReaperTrackItems> exportItems (int page);
+    std::vector<ReaperTrackItems> exportItems (const std::vector<DawNote>&);     // the drums as these notes play them
     juce::File exportCorner (int corner);
     juce::StringArray exportRows (int corner);
 
@@ -120,6 +121,7 @@ private:
     void timerCallback() override;
     void rebuild();                                             // proj -> snapshot for the audio thread
     void keepAlive (std::shared_ptr<const void> p) { graveyard.push_back (std::move (p)); }
+    std::vector<ReaperTrackItems> itemsOf (const std::vector<Clip>&) const;
     juce::String exportName (const juce::String& what) const;
 
     Project proj;

@@ -710,11 +710,13 @@ juce::StringArray SpliceDrumPadProcessor::exportRows (int c)
     return out;
 }
 
-std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (int page)
+std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (int page) { return itemsOf (collectClips (*current, lastBpm, page)); }
+std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (const std::vector<DawNote>& notes) { return itemsOf (collectClips (*current, lastBpm, notes)); }
+
+std::vector<ReaperTrackItems> SpliceDrumPadProcessor::itemsOf (const std::vector<Clip>& clips) const
 {
     std::vector<ReaperTrackItems> out;
     const auto snap = current;
-    const auto clips = collectClips (*snap, lastBpm, page);
     for (int slot = 0; slot < maxSlots; ++slot)
     {
         const auto& smp = snap->samples[(size_t) slot];

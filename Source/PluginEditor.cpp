@@ -2000,6 +2000,9 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
     addChildComponent (existing);
+    addChildComponent (midiToTracks);
+    midiToTracks.setTooltip ("Reads the MIDI items on the track of this plug-in and puts your samples at the places of the notes: a track per sound, an item per hit. The MIDI items stay there, muted. With \"On existing tracks\": on tracks named like the sounds (Kick, Snare...), new ones for the rest. Ctrl+Z in REAPER takes it back.");
+    midiToTracks.onClick = [this] { layOutMidi(); };
     existing.setVisible (proc.reaper.available());
     existing.setToggleState (proc.library.usesExistingTracks(), juce::dontSendNotification);
     existing.setTooltip ("For \"WAV x lanes\" and \"Fill x layers\".  Off: a new track per sound.  On: drop it on a track of REAPER, and the sounds go on the tracks from there down, one each. If that track is named like one of the sounds (Kick, Snare...), each goes to the track with its name. Sounds without a track get a new one. Faders stay as they are.");
@@ -2349,6 +2352,7 @@ void SpliceDrumPadEditor::showTab (int t)
     wavChip.text = names[t]; wavChip.sub = subs[t];
     stemsChip.text = t == 0 ? "WAV x lanes" : juce::String (t == 1 ? "Fill" : names[t]) + " x layers";
     stemsChip.sub = proc.reaper.available() ? (existing.getToggleState() ? "to existing tracks" : "to new tracks") : on ? "one file per layer" : "one file per lane";
+    midiToTracks.setVisible (! on && proc.reaper.available());
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) c->repaint();
     static const char* what[] = { "this pattern", "this fill", "the cymbals", "the risers" };
     clearSteps.setTooltip (juce::String ("Clears the steps of ") + what[t] + ". The sounds stay. The same button on every page.");
@@ -2390,6 +2394,26 @@ void SpliceDrumPadEditor::message (const juce::String& s, bool problem)
     status.setColour (juce::Label::textColourId, problem ? C::error : C::warm);
     status.setText (s, juce::dontSendNotification);
     messageTime = juce::Time::getMillisecondCounter();
+}
+
+void SpliceDrumPadEditor::layOutMidi()
+{
+    const auto midi = proc.reaper.readTrack();
+    if (midi.track == nullptr) { message ("REAPER does not say which track this is", true); return; }
+    if (midi.notes.empty()) { message ("There is no MIDI on the track of this plug-in (muted items do not count)", true); return; }
+    const auto tracks = proc.exportItems (midi.notes);
+    if (tracks.empty()) { message ("These notes play none of the sounds here: the first lane is C2 (36), the next one C#2, loops from C4 (60)", true); return; }
+    const auto& p = proc.project();
+    const bool forTheFill = p.fill().byMidi && p.sounds[1];      // then the notes do not play the drums, but the fill needs them
+    const auto result = proc.reaper.placeOnTracks (tracks, midi, ! existing.getToggleState(), ! forTheFill, "Splice Drum Pad: MIDI as items", [this]
+    {
+        if (proc.project().followHost) proc.edit ([] (Project& q) { q.followHost = false; });
+    });
+    if (result != ReaperHost::Result::done) { message ("REAPER did not take the items", true); return; }
+    int n = 0;
+    for (auto& t : tracks) n += (int) t.items.size();
+    message (juce::String (n) + (n == 1 ? " hit on " : " hits on ") + juce::String (tracks.size()) + (tracks.size() == 1 ? " track. " : " tracks. ")
+             + (forTheFill ? "The MIDI stays on, for the fill." : "The MIDI is muted, so nothing sounds twice."));
 }
 
 void SpliceDrumPadEditor::randomSounds()
@@ -2534,6 +2558,7 @@ void SpliceDrumPadEditor::resized()
     for (auto* b : barButtons) { b->setBounds (line2.removeFromLeft (26)); line2.removeFromLeft (3); }
     line2.removeFromLeft (8);
     templates.setBounds (line2.removeFromLeft (88));
+    midiToTracks.setBounds (line2.removeFromRight (106)); line2.removeFromRight (6);
     const bool roomBelowChip = line2.getWidth() >= 150;          // else in the row of the tabs
 
     auto bottom = r.removeFromBottom (22);

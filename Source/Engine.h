@@ -38,6 +38,8 @@ struct Snapshot
     struct LoopSpot { int channel = 1, note = firstLoopNote, size = 32; };
     LoopSpot loopSpot (int lane) const;
 };
+// Which sound a note in the DAW is for. slice: the 16th of a loop, -1 = the whole sound. false: none
+bool soundOfNote (const Snapshot&, int channel, int note, int& lane, int& slice);
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
 // Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
@@ -119,5 +121,8 @@ bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBu
 // Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
 struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
 std::vector<Clip> collectClips (const Snapshot&, double bpm, int page);   // 0 pattern, 1 fill, 2 cymbals, 3 risers
+// The drums as notes in the DAW play them. ppq from the start of the song; notes that the fill silences are left out.
+struct DawNote { double ppq, length; int channel, note, vel; };
+std::vector<Clip> collectClips (const Snapshot&, double bpm, const std::vector<DawNote>&);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

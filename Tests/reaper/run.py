@@ -92,6 +92,10 @@ def drag(n):
     if n == 3:
         press(r.left + 380, r.top + 103); release()                                # back to the drums
         press(r.right - 310, r.top + 103); release(); shot("existing.png")
+    if n == 5:
+        press(r.right - 310, r.top + 103); release()                               # "On existing tracks" off again
+        press(r.right - 203, r.top + 65); release(); time.sleep(1.5)               # "MIDI to tracks"
+        shot("miditotracks.png"); return
     x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * { 1: .45, 2: .25, 3: .25, 4: .33 }[n])        # below the tracks, then on the track of the plug-in
     press(x, y)
     for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)
@@ -108,7 +112,7 @@ for i in range(220):
     time.sleep(1)
     answer()
     if i in (6, 20): describe(); shot(f"start{i}.png")
-    for n in (1, 2, 3, 4):
+    for n in (1, 2, 3, 4, 5):
         if (work / f"drag{n}").exists() and n not in done and not any(t.startswith("About REAPER") for _, t, _ in windows()):
             done.add(n); drag(n); (work / f"dropped{n}").touch()
     if (work / "done").exists() or p.poll() is not None: break

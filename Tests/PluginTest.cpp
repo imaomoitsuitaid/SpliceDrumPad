@@ -344,6 +344,32 @@ int main (int argc, char** argv)
         p.setTempo (bpm);
         check (diff < 0.05f, "the same with reversed sounds (level differs by at most " + juce::String (diff, 3) + ")");
         check (fromPacks, "the items play the sample files themselves");
+        {
+            // the pattern as MIDI, read back from the track of the DAW: the same items
+            juce::MidiFile mf; juce::FileInputStream in (p.exportMidi());
+            std::vector<DawNote> notes;
+            if (mf.readFrom (in))
+                for (int t = 0; t < mf.getNumTracks(); ++t)
+                    for (auto* e : *mf.getTrack (t)) if (e->message.isNoteOn())
+                        notes.push_back ({ e->message.getTimeStamp() / mf.getTimeFormat() + 64.0, (e->noteOffObject != nullptr ? e->noteOffObject->message.getTimeStamp() - e->message.getTimeStamp() : 100.0) / mf.getTimeFormat(), e->message.getChannel(), e->message.getNoteNumber(), e->message.getVelocity() });
+            std::stable_sort (notes.begin(), notes.end(), [] (auto& a, auto& b) { return a.ppq < b.ppq; });
+            p.edit ([] (Project& q) { q.sounds[1] = false; });
+            const auto a = p.exportItems (0), b = p.exportItems (notes);
+            bool same = ! a.empty() && a.size() == b.size(); size_t n = 0; double worst = 0;
+            for (size_t k = 0; same && k < a.size(); ++k)
+            {
+                same = a[k].name == b[k].name && a[k].gain == b[k].gain && a[k].items.size() == b[k].items.size();
+                for (size_t i = 0; same && i < a[k].items.size(); ++i, ++n)
+                {
+                    const auto& x = a[k].items[i]; const auto& y = b[k].items[i];
+                    worst = juce::jmax (worst, std::abs (x.qn + 64.0 - y.qn), std::abs (x.seconds - y.seconds), std::abs (x.offset - y.offset));
+                    same = x.file == y.file && x.rate == y.rate && std::abs (x.gain - y.gain) < 0.001f && x.loop == y.loop && x.reversed == y.reversed;
+                }
+            }
+            check (same && worst < 0.002, "MIDI on the track as items: the same as the pattern, " + juce::String ((int) n) + " items (off by " + juce::String (worst, 5) + ")");
+            check (p.exportItems (std::vector<DawNote> { { 0, 1, 1, 20, 100 } }).empty(), "a note without a sound: nothing");
+            p.edit ([] (Project& q) { q.sounds[1] = true; });
+        }
         p.edit ([] (Project& q) { q.master = 0; for (int i : { 1, 6 }) { auto& l = q.lanes[(size_t) i]; l.reverse = false; l.start = 0; l.volume = 0; l.pan = 0; } });
         p.edit ([] (Project& q) { q.swing = 0; q.lanes[1].path.clear(); q.lanes[6].path.clear(); q.fill().layers[0].cuts = plainCuts (true, 16, 8); });
         // the pattern as MIDI in the track
@@ -1571,6 +1597,7 @@ int main (int argc, char** argv)
         ed->setSize (1040, 600); e->selectLane (6);
         p.edit ([] (Project& q) { q.pattern().bars = 4; while (q.lanes.size() < 12) q.lanes.push_back ({}); });
         pump (100);
+        if (auto* e = dynamic_cast<SpliceDrumPadEditor*> (ed.get())) { e->showTab (0); e->midiToTracks.setVisible (true); e->existing.setVisible (true); }      // as in REAPER
         shoot (juce::String (argv[2]).replace (".png", "-small.png"));
         ed.reset();
         if (realLib != nullptr)

@@ -28,6 +28,7 @@ namespace
     struct ReaperApplication : public Unknown
     {
         virtual void* SDP_CALL getReaperApi (const char* name) = 0;
+        virtual void* SDP_CALL getReaperParent (juce::uint32 what) = 0;      // 1 = the track
     protected:
         ~ReaperApplication() = default;
     };
@@ -71,14 +72,28 @@ struct ReaperHost::Functions
     void   (*TrackList_AdjustWindows) (bool);
     void   (*UpdateArrange)();
     void   (*Main_OnCommand) (int, int);
+    int    (*CountTrackMediaItems) (void*);
+    void*  (*GetTrackMediaItem) (void*, int);
+    double (*GetMediaItemInfo_Value) (void*, const char*);
+    void*  (*GetActiveTake) (void*);
+    bool   (*TakeIsMIDI) (void*);
+    double (*GetMediaItemTakeInfo_Value) (void*, const char*);
+    void*  (*GetMediaItemTake_Source) (void*);
+    double (*GetMediaSourceLength) (void*, bool*);
+    int    (*MIDI_CountEvts) (void*, int*, int*, int*);
+    bool   (*MIDI_GetNote) (void*, int, bool*, bool*, double*, double*, int*, int*, int*);
+    double (*MIDI_GetProjQNFromPPQPos) (void*, double);
 };
 
-void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
+ReaperHost::~ReaperHost() { if (host != nullptr) static_cast<ReaperApplication*> (host)->release(); }
+
+void ReaperHost::setIHostApplication (Steinberg::FUnknown* app)
 {
     ready = false;
-    if (host == nullptr) return;
+    if (host != nullptr) static_cast<ReaperApplication*> (std::exchange (host, nullptr))->release();
+    if (app == nullptr) return;
     void* obj = nullptr;
-    if (reinterpret_cast<Unknown*> (host)->queryInterface (reinterpret_cast<const char*> (reaperId), &obj) != 0 || obj == nullptr) return;
+    if (reinterpret_cast<Unknown*> (app)->queryInterface (reinterpret_cast<const char*> (reaperId), &obj) != 0 || obj == nullptr) return;
     auto* reaper = static_cast<ReaperApplication*> (obj);
     f = std::make_shared<Functions>();
     bool all = true;
@@ -90,9 +105,19 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     SDP_GET (SetMediaItemTakeInfo_Value) SDP_GET (GetSetMediaItemTakeInfo_String) SDP_GET (TimeMap2_timeToQN) SDP_GET (TimeMap2_QNToTime)
     SDP_GET (SelectAllMediaItems) SDP_GET (Undo_OnStateChange2) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
     SDP_GET (UpdateArrange) SDP_GET (Main_OnCommand)
+    SDP_GET (CountTrackMediaItems) SDP_GET (GetTrackMediaItem) SDP_GET (GetMediaItemInfo_Value) SDP_GET (GetActiveTake) SDP_GET (TakeIsMIDI) SDP_GET (GetMediaItemTakeInfo_Value)
+    SDP_GET (GetMediaItemTake_Source) SDP_GET (GetMediaSourceLength) SDP_GET (MIDI_CountEvts) SDP_GET (MIDI_GetNote) SDP_GET (MIDI_GetProjQNFromPPQPos)
     #undef SDP_GET
-    reaper->release();
+    host = reaper;                                              // (released later)
     ready = all;
+}
+
+template <typename F>
+static juce::String nameOf (const F& f, void* track)
+{
+    std::vector<char> text (4096, 0);
+    if (track != nullptr) f.GetSetMediaTrackInfo_String (track, "P_NAME", text.data(), false);
+    return juce::String::fromUTF8 (text.data()).trim();
 }
 
 // REAPER has no name for the free space below the last track, so the window under the mouse is compared with its track view
@@ -131,18 +156,8 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
     if (! onNewTracks)
     {
         if (number <= 0) return Result::notOnTrack;
-        struct Free { void* track; juce::String name; int number; };
-        std::vector<Free> free;                                 // audio on a track with an instrument would not be heard
-        juce::String dropped;
-        for (int i = 0; i < f->CountTracks (nullptr); ++i)
-        {
-            auto* t = f->GetTrack (nullptr, i);
-            std::vector<char> text (4096, 0);
-            f->GetSetMediaTrackInfo_String (t, "P_NAME", text.data(), false);
-            const auto name = juce::String::fromUTF8 (text.data()).trim();
-            if (i + 1 == number) dropped = name;
-            if (f->TrackFX_GetInstrument (t) < 0 && f->GetMediaTrackInfo_Value (t, "B_SHOWINTCP") > 0.5) free.push_back ({ t, name, i + 1 });
-        }
+        auto free = freeTracks();
+        const auto dropped = nameOf (*f, under);
         const bool byName = std::any_of (tracks.begin(), tracks.end(), [&] (const ReaperTrackItems& t) { return t.name.equalsIgnoreCase (dropped); });
         int last = 0;
         for (size_t k = 0; k < tracks.size(); ++k)
@@ -158,7 +173,89 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
         }
         index = last > 0 ? last : number;
     }
-    const double qn = f->TimeMap2_timeToQN (nullptr, at);
+    return place (tracks, places, index, f->TimeMap2_timeToQN (nullptr, at), undoName, alsoInThisStep);
+}
+
+std::vector<ReaperHost::Free> ReaperHost::freeTracks() const
+{
+    std::vector<Free> free;
+    for (int i = 0; i < f->CountTracks (nullptr); ++i)
+    {
+        auto* t = f->GetTrack (nullptr, i);
+        if (f->TrackFX_GetInstrument (t) < 0 && f->GetMediaTrackInfo_Value (t, "B_SHOWINTCP") > 0.5) free.push_back ({ t, nameOf (*f, t), i + 1 });
+    }
+    return free;
+}
+
+ReaperHost::TrackMidi ReaperHost::readTrack() const
+{
+    TrackMidi out;
+    if (! ready) return out;
+    out.track = static_cast<ReaperApplication*> (host)->getReaperParent (1);
+    if (out.track == nullptr) return out;
+    for (int i = 0; i < f->CountTrackMediaItems (out.track); ++i)
+    {
+        auto* item = f->GetTrackMediaItem (out.track, i);
+        auto* take = f->GetActiveTake (item);
+        if (take == nullptr || ! f->TakeIsMIDI (take) || f->GetMediaItemInfo_Value (item, "B_MUTE") > 0.5) continue;
+        const double from = f->GetMediaItemInfo_Value (item, "D_POSITION"), to = from + f->GetMediaItemInfo_Value (item, "D_LENGTH");
+        const double first = f->TimeMap2_timeToQN (nullptr, from), last = f->TimeMap2_timeToQN (nullptr, to), hair = 0.002;
+        bool inBeats = false;
+        double round = f->GetMediaSourceLength (f->GetMediaItemTake_Source (take), &inBeats);
+        if (! inBeats) round = f->TimeMap2_timeToQN (nullptr, from + round) - first;
+        round /= juce::jmax (0.01, f->GetMediaItemTakeInfo_Value (take, "D_PLAYRATE"));
+        const bool loops = f->GetMediaItemInfo_Value (item, "B_LOOPSRC") > 0.5 && round > 0.01;
+        int notes = 0, others = 0, texts = 0;
+        f->MIDI_CountEvts (take, &notes, &others, &texts);
+        const auto before = out.notes.size();
+        for (int n = 0; n < notes; ++n)
+        {
+            bool selected = false, muted = false;
+            double start = 0.0, end = 0.0;
+            int channel = 0, pitch = 0, vel = 0;
+            if (! f->MIDI_GetNote (take, n, &selected, &muted, &start, &end, &channel, &pitch, &vel) || muted || vel <= 0) continue;
+            const double a = f->MIDI_GetProjQNFromPPQPos (take, start), length = f->MIDI_GetProjQNFromPPQPos (take, end) - a;
+            for (double at = loops ? a + std::ceil ((first - hair - a) / round) * round : a; at < last - hair; at += round)
+            {
+                if (at >= first - hair) out.notes.push_back ({ juce::jmax (at, first), juce::jmin (length, last - at), channel + 1, pitch, vel });
+                if (! loops) break;
+            }
+        }
+        if (out.notes.size() > before) out.items.push_back (item);
+    }
+    std::stable_sort (out.notes.begin(), out.notes.end(), [] (const DawNote& a, const DawNote& b) { return a.ppq < b.ppq; });
+    return out;
+}
+
+ReaperHost::Result ReaperHost::placeOnTracks (const std::vector<ReaperTrackItems>& tracks, const TrackMidi& midi, bool onNewTracks, bool muteMidi, const juce::String& undoName, const std::function<void()>& alsoInThisStep)
+{
+    if (! ready || midi.track == nullptr) return Result::failed;
+    const int number = (int) f->GetMediaTrackInfo_Value (midi.track, "IP_TRACKNUMBER");
+    int index = juce::jmax (0, number);
+    std::vector<void*> places (tracks.size(), nullptr);
+    if (! onNewTracks)
+    {
+        auto free = freeTracks();
+        for (size_t k = 0; k < tracks.size(); ++k)
+        {
+            auto best = free.end();
+            for (auto i = free.begin(); i != free.end(); ++i)
+                if (i->name.equalsIgnoreCase (tracks[k].name) && (best == free.end() || std::abs (i->number - number) < std::abs (best->number - number))) best = i;
+            if (best == free.end()) continue;
+            places[k] = best->track;
+            index = juce::jmax (index, best->number);
+            free.erase (best);
+        }
+    }
+    return place (tracks, places, index, 0.0, undoName, [&]
+    {
+        if (muteMidi) for (auto* item : midi.items) f->SetMediaItemInfo_Value (item, "B_MUTE", 1);
+        if (alsoInThisStep) alsoInThisStep();
+    });
+}
+
+ReaperHost::Result ReaperHost::place (const std::vector<ReaperTrackItems>& tracks, const std::vector<void*>& places, int index, double qn, const juce::String& undoName, const std::function<void()>& alsoInThisStep)
+{
     int made = 0;
     f->PreventUIRefresh (1);
     f->Undo_OnStateChange2 (nullptr, "Splice Drum Pad: edit");      // what undoing the drop goes back to: the plug-in as it is now

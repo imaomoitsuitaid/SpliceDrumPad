@@ -21,6 +21,7 @@
 | ランダム | トラックのサイコロで 1 つだけ、「Random sounds」で全部。パターンはそのまま。鍵を閉めたトラックは変わりません。絞り込みはランダムにも効きます |
 | 書き出し | 右上の「MIDI」「WAV」「WAV x lanes」を DAW へドラッグ。MIDI はこのプラグインを挿したトラックに置きます。ファイルは `Documents\Splice Drum Pad` に残ります |
 | 1 発ずつ並べる（REAPER） | 「WAV x lanes」を REAPER のタイムラインに落とすと、1 発ずつ別のアイテムで並びます。ふだんは音ごとに新しいトラックを作ります。「On existing tracks」にチェックを入れると、今あるトラックに置きます。落としたトラックから下へ 1 音ずつ入り、落としたトラックの名前が Kick や Snare など音の名前と同じなら、それぞれ同じ名前のトラックに入ります。足りない分だけ新しいトラックを作り、今あるトラックの音量とパンは変えません（音色ごとの音量とパンはアイテムに入ります）。続けて鳴るループは 1 本のままです。アイテムの中身は、Splice からダウンロードした元のファイルそのものです（新しい WAV は作りません）。Pitch・Start・Length・逆再生・テンポ合わせはアイテムの設定に、Volume・Pan はトラックに入るので、REAPER 側で直せます。テンポ合わせは REAPER の機能で伸び縮みします。REAPER の「元に戻す」1 回で消せます。ほかの DAW では、音ごとの長い WAV になります |
+| トラックの MIDI から並べる（REAPER） | 「Drums」タブの右上の「MIDI to tracks」を押すと、このプラグインのトラックに置いてある MIDI を全部読み、ノートの位置に今の素材を 1 打ずつ並べます。音ごとの新しいトラックが、プラグインのトラックのすぐ下にできます。「On existing tracks」がオンなら、Kick や Snare など音の名前と同じ名前のトラックに置き、無い分だけ新しく作ります。元の MIDI は消さず、二重に鳴らないようにミュートします（ミュートしてあるアイテムとノートは読みません）。フィルがドラムを止める所のノートは、鳴らないのと同じように並べません。REAPER の「元に戻す」1 回で全部戻ります |
 | フィル | 「Fill」タブ。下の「フィル」を見てください |
 
 ### フィル
@@ -92,4 +93,4 @@ cmake --build build-test --target PluginTest HostTest SpliceDrumPad_VST3
 ./build-test/HostTest_artefacts/Release/HostTest "build-test/SpliceDrumPad_artefacts/Release/VST3/Splice Drum Pad.vst3"
 ```
 
-`Tests/reaper` は、`main` 以外のブランチに push した時に、本物の REAPER で「WAV x lanes」のドラッグを試します。
+`Tests/reaper` は、`main` 以外のブランチに push した時に、本物の REAPER で「WAV x lanes」のドラッグと「MIDI to tracks」を試します。

@@ -331,6 +331,10 @@ public:
     juce::TextButton clearSteps { "Clear steps" }, clearAll { "Clear all" };      // the same on every page
     juce::String nothingHeard() const;
     void clearPage (bool soundsToo);
+    // For REAPER only: the MIDI on the track of the plug-in as single hits, and where single hits go
+    juce::TextButton midiToTracks { "MIDI to tracks" };
+    juce::ToggleButton existing { "On existing tracks" };
+    void layOutMidi();
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers
     void showFill (bool b) { showTab (b ? 1 : 0); }
     int tab() const { return fill.isVisible() ? 1 : cymbals.isVisible() ? 2 : risers.isVisible() ? 3 : 0; }
@@ -356,7 +360,7 @@ private:
     juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, addLane { "+ Add lane" };
     juce::OwnedArray<juce::TextButton> patternButtons, barButtons;
     Knob swing, master;
-    juce::ToggleButton follow { "Play with DAW" }, existing { "On existing tracks" };       // existing: for the drag of single hits, REAPER only
+    juce::ToggleButton follow { "Play with DAW" };
     juce::Label bpm, status, patternLabel, barsLabel;
     DragChip midiChip, wavChip, stemsChip;
     std::unique_ptr<juce::FileChooser> chooser;

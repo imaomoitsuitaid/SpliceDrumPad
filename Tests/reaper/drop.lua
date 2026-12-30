@@ -124,6 +124,29 @@ local function go()
   signal("drag4") waitFor("dropped4")
   t = tracks()
   check(#t == 4 and t[2].text:find("snare.wav") ~= nil and #t[2].items == 3 and t[3].text:find("kick.wav") ~= nil and #t[3].items == 4 and t[4].name == "Top loop", "by name if the track is named like a sound")
+  -- MIDI on the track of the plug-in, to items: a looped item of one bar, two times, from the second bar on
+  while r.CountTracks(0) > 1 do r.DeleteTrack(r.GetTrack(0, 1)) end
+  local item = r.CreateNewMIDIItemInProj(r.GetTrack(0, 0), 2, 4, false)
+  local take = r.GetActiveTake(item)
+  local function note(qn, len, pitch, vel, muted) r.MIDI_InsertNote(take, false, muted or false, r.MIDI_GetPPQPosFromProjQN(take, 4 + qn), r.MIDI_GetPPQPosFromProjQN(take, 4 + qn + len), 0, pitch, vel, true) end
+  note(0, 0.25, 36, 127) note(1.5, 0.25, 36, 64) note(1, 0.25, 37, 127) note(2, 0.25, 36, 127, true)
+  note(0, 0.25, 60, 127) note(0.25, 0.25, 61, 127) note(1, 0.25, 66, 127)
+  r.MIDI_Sort(take)
+  r.SetMediaItemInfo_Value(item, "B_LOOPSRC", 1) r.SetMediaItemInfo_Value(item, "D_LENGTH", 4)
+  r.Undo_OnStateChange("MIDI") wait(0.5)
+  signal("drag5") waitFor("dropped5")
+  t = tracks()
+  check(#t == 4 and t[2].name == "Kick" and t[3].name == "Snare" and t[4].name == "Top loop", "MIDI to tracks: a new track per sound that has notes, below the plug-in")
+  if #t == 4 then
+    check(math.abs(t[2].first - 2) < 0.001 and #t[2].items == 4 and t[2].items[2]:find("^0%.750.* v0%.50 ") ~= nil and t[2].items[3]:find("^2%.000") ~= nil and t[2].items[4]:find("^2%.750") ~= nil, "kick: where the notes are, also in the repeat of the item, not the muted one")
+    check(math.abs(t[3].first - 2.5) < 0.001 and #t[3].items == 2, "snare")
+    check(math.abs(t[4].first - 2) < 0.001 and #t[4].items == 4 and t[4].items[1]:find("^0%.000%+0%.250@0%.000") ~= nil and t[4].items[2]:find("^0%.500%+0%.125@0%.900") ~= nil, "loop: the 16ths of the notes, two in a row in one item")
+    check(r.GetMediaItemInfo_Value(item, "B_MUTE") == 1, "the MIDI item is muted")
+    local loud = heard(2, 1)
+    check(loud[1] < 0.001 and loud[2] > 0.1 and loud[3] > 0.1, "only the new tracks sound")
+    r.Main_OnCommand(40029, 0) wait(0.5)
+  end
+  check(r.CountTracks(0) == 1 and r.CountMediaItems(0) == 1 and r.GetMediaItemInfo_Value(r.GetMediaItem(0, 0), "B_MUTE") == 0, "one undo takes it back, the MIDI plays again")
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

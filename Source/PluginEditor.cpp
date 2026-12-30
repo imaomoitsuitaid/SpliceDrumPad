@@ -956,7 +956,7 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
     const auto& f = ed.proc.project().fill();
     g.setColour (C::dim);
     g.setFont (font (11.0f));
-    if (note.getWidth() > 130) g.drawFittedText ("The drums are silent while this page is open", note, juce::Justification::centredRight, 2);
+    if (note.getWidth() > 130 && ! ed.proc.project().sounds[1]) g.drawFittedText ("Silent: the speaker beside \"Fill\" is off", note, juce::Justification::centredRight, 2);
     const auto snap = ed.proc.getSnapshot();
     const int playing = ed.proc.playingCell(), first = f.firstCell();
     g.setFont (font (11.0f));

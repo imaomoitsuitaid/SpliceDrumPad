@@ -192,9 +192,11 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
             f->SetMediaItemTakeInfo_Value (take, "D_PLAYRATE", i.rate);
             f->SetMediaItemTakeInfo_Value (take, "B_PPITCH", i.loop ? 1 : 0);
             f->SetMediaItemTakeInfo_Value (take, "D_PITCH", i.pitch);
-            f->SetMediaItemTakeInfo_Value (take, "D_STARTOFFS", i.offset);
-            f->SetMediaItemInfo_Value (item, "D_POSITION", f->TimeMap2_QNToTime (nullptr, qn + i.qn));
-            f->SetMediaItemInfo_Value (item, "D_LENGTH", i.seconds);
+            // (a riser may begin before the place of the drop; what lies before the start of the project is left out)
+            const double place = f->TimeMap2_QNToTime (nullptr, qn + i.qn), early = juce::jlimit (0.0, i.seconds - 0.001, -place);
+            f->SetMediaItemTakeInfo_Value (take, "D_STARTOFFS", i.offset + (i.reversed ? 0.0 : early * i.rate));
+            f->SetMediaItemInfo_Value (item, "D_POSITION", juce::jmax (0.0, place));
+            f->SetMediaItemInfo_Value (item, "D_LENGTH", i.seconds - early);
             f->SetMediaItemInfo_Value (item, "D_VOL", isNew ? i.gain : i.gain * t.gain);      // the faders of a track that was there stay as they are
             if (! isNew) f->SetMediaItemTakeInfo_Value (take, "D_PAN", t.pan);
             f->SetMediaItemInfo_Value (item, "B_LOOPSRC", i.loop ? 1 : 0);

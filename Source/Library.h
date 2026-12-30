@@ -7,6 +7,8 @@
 //  The sample folder: what is in it, what kind of sound each file is, favourites.
 //  One per process, shared by all instances (juce::SharedResourcePointer).
 // ============================================================================
+bool isRiser (const juce::String& fileName);                   // goes up to a bar line instead of starting on one
+
 struct SampleInfo
 {
     juce::File file;

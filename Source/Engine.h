@@ -10,6 +10,7 @@ struct Sample
 {
     juce::AudioBuffer<float> audio;                             // always stereo
     double rate = 44100.0;
+    int audible = 0;                                            // samples until only silence is left, 0 = all of it
 };
 using SamplePtr = std::shared_ptr<const Sample>;
 
@@ -40,9 +41,14 @@ struct Snapshot
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
 // Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
-struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; };       // slice -1 = one-shot
+struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; double skip = -1.0; };       // slice -1 = one-shot; skip >= 0: a riser, from this second on
 void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
 void collectCuts (const Project&, int cell, std::vector<Hit>&);  // the same for one cell of the fill, ppq from the start of the cell
+
+// A sound that ends on the bar line: the part of the file that plays (samples), and how long that takes. A shortened one keeps its end.
+struct Rise { double from = 0.0, to = 0.0, seconds = 0.0; };
+Rise riseOf (const Snapshot&, int slot);
+double shotSeconds (const Snapshot&, int slot);
 
 class Engine
 {
@@ -69,7 +75,7 @@ private:
         int lane = -1, delay = 0;
         SamplePtr sample; LoopPtr loop;
         double pos = 0.0, end = 0.0, rate = 1.0;                // in source samples; reversed one-shots run from end to pos
-        bool reverse = false;
+        bool reverse = false, rise = false;                     // rise: no slow fade at the end, that is the loudest place
         bool hold = false;                                      // loops: fades out standing still, so nothing of the next hit slips through
         float left = 1.0f, right = 1.0f;
         double played = 0.0, length = 0.0;                      // output samples
@@ -79,13 +85,14 @@ private:
     };
     void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false);
     void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false);
+    void playRise (const Snapshot&, int slot, double skip);
     void releaseLane (int lane, int offset);
     Voice& freeVoice();
     void render (juce::AudioBuffer<float>&, int from, int to);
 
     std::array<Voice, 48> voices;
     double sr = 44100.0, expectedPpq = -1.0, bpmNow = 120.0;
-    bool wasPlaying = false, hadDrums = true;
+    bool wasPlaying = false, hadDrums = true, riseOn = false;
     juce::uint32 counter = 0;
     // Where MIDI notes are held in this block, in samples. Over the grid of the fill lies the note: the fill begins at the
     // bar line (short ones: half bar, beat) at or before the start of the note, and goes round if the note is longer.
@@ -95,15 +102,16 @@ private:
     bool gateOpen = false;
     juce::int64 gateAnchor = 0;
     double gateClosed = -1.0e9;                                 // ppq
+    juce::int64 landed = -1000000;                              // gate: the 16th where a fill last reached its bar line
     void findSpans (const juce::MidiBuffer*, double from, double ppqPerSample, int fillLength);
     std::vector<Hit> hits;
 };
 
 bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out);
-bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers
+bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers, maxLayers + n = the n-th sound after the bar line. With those it goes on until they have died away
 bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBuffer<float>& out);                // the pattern up to and including the fill
 // Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
-struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
+struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
 std::vector<Clip> collectClips (const Snapshot&, double bpm, bool ofFill);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

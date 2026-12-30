@@ -35,6 +35,7 @@ public:
     int duplicateLayer (int layer);                             // sound, settings and cuts, right below
     int copyLayerTo (int layer, int otherFill);                 // the layer it went to
     int removeLayer (int layer);
+    void removeEnd (int i);                                     // a sound after the bar line
     bool shuffle (int layer);                                   // the cuts of this layer in another order. false: nothing to move
     bool resetOrder (int layer);                                // as before shuffling, or as recorded. false: it is already
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
@@ -132,5 +133,6 @@ private:
     std::atomic<double> lastBpm { 176.0 };
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;
     bool wasFree = false, wasFill = false;
+    int freeBars = 0;
     juce::Random random;
 };

@@ -222,6 +222,14 @@ juce::ValueTree Project::toTree() const
             if (! l.unshuffled.empty()) write ("unshuffled", l.unshuffled);
             c.appendChild (y, nullptr);
         }
+        for (int k = 0; k < f.numEnds(); ++k)
+        {
+            const auto& e = f.ends[(size_t) k];
+            auto y = soundToTree (e.sound, "End");
+            y.setProperty ("lead", e.lead, nullptr);
+            for (int b = 0; b < 4; ++b) y.setProperty ("beat" + juce::String (b + 1), (int) e.beats[(size_t) b], nullptr);
+            c.appendChild (y, nullptr);
+        }
         t.appendChild (c, nullptr);
     }
     return t;
@@ -270,9 +278,21 @@ Project Project::fromTree (const juce::ValueTree& t)
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
             f.length = juce::jmin (f.length, f.every * 16);
-            for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
+            int nextLayer = 0, nextEnd = 0;
+            for (int i = 0; i < c.getNumChildren(); ++i)
             {
-                auto& l = f.layers[(size_t) i];
+                if (const auto y = c.getChild (i); y.hasType ("End"))
+                {
+                    if (nextEnd >= maxEnds) continue;
+                    auto& e = f.ends[(size_t) nextEnd++];
+                    e.sound = soundFromTree (y);
+                    e.sound.loop = false;
+                    e.lead = y["lead"];
+                    for (int b = 0; b < 4; ++b) e.beats[(size_t) b] = (juce::uint8) juce::jlimit (0, 127, (int) y["beat" + juce::String (b + 1)]);
+                    continue;
+                }
+                if (nextLayer >= maxLayers) continue;
+                auto& l = f.layers[(size_t) nextLayer++];
                 l.sound = soundFromTree (c.getChild (i));
                 auto read = [&] (const char* name, auto& all)
                 {

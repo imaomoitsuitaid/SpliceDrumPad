@@ -162,8 +162,8 @@ public:
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         juce::String getTooltip() override;
         bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("sample:"); }
-        void itemDragMove (const SourceDetails& d) override { dropLayer = find (d.localPosition).layer; repaint(); }
-        void itemDragExit (const SourceDetails&) override { dropLayer = -1; repaint(); }
+        void itemDragMove (const SourceDetails& d) override { dropLayer = find (d.localPosition).layer; dropEnd = findEnd (d.localPosition).end; repaint(); }
+        void itemDragExit (const SourceDetails&) override { dropLayer = dropEnd = -1; repaint(); }
         void itemDropped (const SourceDetails&) override;
         void refresh();
         void cutMenu (int layer, int cell);
@@ -183,6 +183,23 @@ public:
         void chose (int layer, const juce::String& done);       // after adding, copying or removing one
         void copyLayer (int layer);
         void removeLayer (int layer);
+        // The corner behind the bar line: cymbals and FX for the bar that follows
+        enum class EndZone { none, name, dice, mute, solo, lead, beat };
+        struct EndSpot { int end = -1; EndZone zone = EndZone::none; int beat = -1; };
+        int endsWidth() const { return juce::jlimit (140, 230, (getWidth() - headWidth) * 3 / 10); }
+        juce::Rectangle<int> endsArea() const;                  // with its title
+        int endRows() const { return juce::jmin (maxEnds, ed.proc.project().fill().numEnds() + 1); }      // the last one is for the next sound
+        juce::Rectangle<int> endRow (int end) const;
+        juce::Rectangle<int> endIcon (int end, EndZone) const;
+        juce::Rectangle<float> endCell (int end, int beat) const;   // beat -1: leads to the bar line
+        EndSpot findEnd (juce::Point<int>) const;
+        void paintEnds (juce::Graphics&);
+        void endMenu (int end);
+        void setBeat (int end, int beat, int vel, bool drag = false);
+        int dropEnd = -1, pressedEnd = -1, pressedBeat = -1, pressedVel = 0;
+        bool beatDragged = false;
+        std::array<float, maxEnds> endLight {};
+        std::array<int, maxEnds> endSeen {};
         juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
@@ -251,6 +268,7 @@ public:
     };
 
     void selectLane (int lane, bool showKind = true);
+    int inRange (int slotOfFill) const;                         // the nearest one that is on the screen
     void useSample (const SampleInfo&, int lane);
     void message (const juce::String&, bool problem = false);
     Lane laneCopy() const { return proc.project().at (selected); }

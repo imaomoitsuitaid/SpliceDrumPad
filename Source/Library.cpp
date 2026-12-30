@@ -44,8 +44,15 @@ static int kindFromWords (const juce::StringArray& w)
     if (any (w, { "tom", "toms" }))                                                                   return (int) Kind::tom;
     if (any (w, { "perc", "percs", "percussion", "conga", "congas", "bongo", "bongos", "shaker", "shakers", "tamb", "tambourine", "cowbell",
                   "triangle", "timbale", "timbales", "clave", "claves", "woodblock", "tabla", "djembe", "cabasa", "guiro", "block" })) return (int) Kind::perc;
-    if (any (w, { "fx", "sfx", "riser", "risers", "sweep", "sweeps", "impact", "impacts", "foley", "transition", "whoosh", "uplifter", "downlifter", "glitch" })) return (int) Kind::fx;
+    if (any (w, { "fx", "sfx", "riser", "risers", "sweep", "sweeps", "impact", "impacts", "foley", "transition", "whoosh", "uplifter", "uplifters", "downlifter", "downlifters", "swell", "swells", "buildup", "glitch" })) return (int) Kind::fx;
     return -1;
+}
+
+bool isRiser (const juce::String& fileName)
+{
+    const auto w = words (fileName.upToLastOccurrenceOf (".", false, false));
+    return any (w, { "riser", "risers", "rise", "rises", "rising", "uplifter", "uplifters", "swell", "swells", "build", "buildup", "reverse", "reversed", "rev" })
+        || (any (w, { "sweep", "sweeps", "whoosh" }) && any (w, { "up" }));
 }
 
 static bool isMusical (const juce::StringArray& w)

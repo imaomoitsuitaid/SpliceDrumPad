@@ -1592,9 +1592,9 @@ void SpliceDrumPadEditor::CornerView::paint (juce::Graphics& g)
     const auto snap = ed.proc.getSnapshot();
     g.setColour (C::dim);
     g.setFont (font (11.0f));
-    g.drawFittedText (corner == 1 ? "A riser starts earlier, so that it ends on the step that is on" : "A cymbal rings on to its end", note, juce::Justification::centredRight, 2);
+    g.drawFittedText (corner == 1 ? "A riser starts earlier and ends with the step that is on, the last one is the bar line" : "A cymbal rings on to its end", note, juce::Justification::centredRight, 2);
     for (int c = 0; c < cornerCells; c += 4)
-        g.drawText (c == 0 ? juce::String ("bar line") : "beat " + juce::String (c / 4 + 1), cell (0, c).withY ((float) headerHeight).withHeight ((float) rulerHeight).withWidth (80.0f).translated (3.0f, 0.0f), juce::Justification::centredLeft);
+        g.drawText (corner == 1 ? juce::String (4 - c / 4) + (c == 12 ? " beat to go" : " beats to go") : c == 0 ? juce::String ("bar line") : "beat " + juce::String (c / 4 + 1), cell (0, c).withY ((float) headerHeight).withHeight ((float) rulerHeight).withWidth (80.0f).translated (3.0f, 0.0f), juce::Justification::centredLeft);
     const int playing = ed.proc.playingCorner (corner);
     for (int i = 0; i < rows(); ++i)
     {
@@ -1658,7 +1658,7 @@ void SpliceDrumPadEditor::CornerView::paint (juce::Graphics& g)
     }
     if (hasAddRow()) paintAddRow (g, row (rows()), icon (rows(), addDice), dropRow == rows());
     g.setColour (C::warm);
-    g.fillRect ((float) headWidth - 3.0f, (float) headerHeight + 4.0f, 2.5f, (float) (row (rows() - 1).getBottom() - headerHeight) - 4.0f);
+    g.fillRect (corner == 1 ? cell (0, cornerCells - 1).getRight() + 0.5f : (float) headWidth - 3.0f, (float) headerHeight + 4.0f, 2.5f, (float) (row (rows() - 1).getBottom() - headerHeight) - 4.0f);
 }
 
 void SpliceDrumPadEditor::CornerView::mouseDown (const juce::MouseEvent& e)
@@ -1757,7 +1757,7 @@ juce::String SpliceDrumPadEditor::CornerView::getTooltip()
         case dice:  return "Another sound of the same kind";
         case mute:  return "Mute";
         case solo:  return "Solo";
-        case cells: return juce::String (corner == 1 ? "Where the riser ends." : "Where the cymbal starts.") + "  Click: on, off.  Drag up or down: strength.  Drag to the side: move it.  Ctrl + click or drag: off";
+        case cells: return juce::String (corner == 1 ? "Where the riser ends: with this step, the last one is the bar line." : "Where the cymbal starts.") + "  Click: on, off.  Drag up or down: strength.  Drag to the side: move it.  Ctrl + click or drag: off";
         case add:   return "One more layer.  A sound can also be dragged here";
         case addDice: return "One more layer, with a random sound in it";
         case none:  break;

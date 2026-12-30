@@ -116,12 +116,12 @@ struct Fill
     }
 };
 
-// One bar in 16ths, the one that begins on every n-th bar line of the song. Never cut up, never stretched.
+// One bar in 16ths: for cymbals the one that begins on every n-th bar line of the song, for risers the one before it. Never cut up, never stretched.
 struct Accent
 {
     Lane sound;
-    std::array<juce::uint8, cornerCells> steps {};              // strength, 0 = silent. A riser ends there
-    explicit Accent (bool riser = false) { sound.kind = riser ? Kind::fx : Kind::cymbal; steps[0] = 100; }
+    std::array<juce::uint8, cornerCells> steps {};              // strength, 0 = silent. A cymbal begins with its step, a riser ends with it: the last one is the bar line
+    explicit Accent (bool riser = false) { sound.kind = riser ? Kind::fx : Kind::cymbal; steps[riser ? cornerCells - 1 : 0] = 100; }
 };
 
 struct Corner
@@ -157,6 +157,8 @@ struct Corner
 };
 
 constexpr int firstLayer = maxLanes + 1, firstCorner = firstLayer + maxLayers, maxSlots = firstCorner + numCorners * maxRows;
+// Where a riser ends that is on this step, in beats from the bar line: 0 or earlier
+inline double riseEnd (int step) { return (step + 1 - cornerCells) * 0.25; }
 inline bool isLayer (int slot) { return slot >= firstLayer && slot < firstCorner; }
 inline bool isCorner (int slot) { return slot >= firstCorner; }
 inline int cornerOf (int slot) { return (slot - firstCorner) / maxRows; }      // 0 cymbals, 1 risers

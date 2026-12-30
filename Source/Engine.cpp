@@ -534,7 +534,9 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         const auto period = [&] (int c) { return (juce::int64) 16 * (t.cornerEvery > 0 ? t.cornerEvery : follows (c) ? fill.every : p.corners[(size_t) c].every); };
         const auto cornerCell = [&] (int c, juce::int64 k)      // -1: not in that bar
         {
-            const auto n = period (c), at = byNote (c) ? k - landed : k < (follows (c) ? n : 0) ? -1 : k % n;
+            const auto n = period (c);
+            if (c == 1) return byNote (c) ? (gateCell >= fillCells - cornerCells ? gateCell - (fillCells - cornerCells) : -1) : k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
+            const auto at = byNote (c) ? k - landed : k < (follows (c) ? n : 0) ? -1 : k % n;
             return at >= 0 && at < cornerCells ? (int) at : -1;
         };
         gateCell = gate && gateOpen ? cellIn (spans[numSpans - 1], (juce::int64) std::floor (to * 4.0 - 1.0e-6)) : -1;
@@ -616,7 +618,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     if (num < events.size() && end - when > 1.0e-6)
                         events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
                 };
-                const double after = c * 0.25;                  // the bar line
+                const double after = riseEnd (c);               // the bar line, or before it
                 if (! byNote (1))
                 {
                     const double every = (double) period (1) * 0.25, takes = juce::jmin (every, seconds * perSecond), first = follows (1) ? every + after : 1.0e-6;
@@ -631,7 +633,6 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     const auto& x = spans[k];
                     const double a = (double) x.anchor * 0.25, begins = juce::jmax (from, from + x.from * ppqPerSample);
                     double line = a + (juce::jmax (0.0, std::floor ((begins - a) / every + 1.0e-9)) + 1.0) * every;
-                    if (after - takes >= -1.0e-9) break;        // begins after the fill, see below
                     if (x.startsHere && line + after - takes <= begins) { put (begins, line + after); line += every; }
                     for (; line + after - takes < to - 1.0e-9; line += every)
                     {
@@ -639,7 +640,6 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                         if (when >= from - 1.0e-9 && at2 + tolerance >= x.from && at2 + tolerance < x.to) put (when, line + after);
                     }
                 }
-                if (const double when = (double) landed * 0.25 + after - takes; after - takes >= -1.0e-9 && when >= from - 1.0e-9 && when < to - 1.0e-9) put (when, when + takes);
             }
         }
         riseOn = t.corners[1];
@@ -764,7 +764,7 @@ int barsBefore (const Snapshot& s, double bpm, int corner)
     double beats = 0.0;
     for (int i = 0; corner == 1 && i < maxRows; ++i)
         for (int c = 0; c < cornerCells; ++c)
-            if (s.project.corners[1].rows[(size_t) i].steps[(size_t) c] > 0 && s.audible (cornerSlot (1, i))) beats = juce::jmax (beats, riseOf (s, cornerSlot (1, i)).seconds * bpm / 60.0 - c * 0.25);
+            if (s.project.corners[1].rows[(size_t) i].steps[(size_t) c] > 0 && s.audible (cornerSlot (1, i))) beats = juce::jmax (beats, riseOf (s, cornerSlot (1, i)).seconds * bpm / 60.0 - riseEnd (c));
     return juce::jmin (64, (int) std::ceil (beats / 4.0 - 0.001));
 }
 
@@ -778,7 +778,7 @@ bool renderCorner (const Snapshot& s, double bpm, double sampleRate, int corner,
     for (int i = 0; i < maxRows; ++i)
         for (int c = 0; c < cornerCells; ++c)
             if (k.rows[(size_t) i].steps[(size_t) c] > 0 && copy.audible (cornerSlot (corner, i)) && copy.samples[(size_t) cornerSlot (corner, i)] != nullptr)
-                beats = juce::jmax (beats, c * 0.25 + (corner == 1 ? 0.0 : shotSeconds (copy, cornerSlot (corner, i)) * bpm / 60.0));
+                beats = juce::jmax (beats, corner == 1 ? 0.0 : c * 0.25 + shotSeconds (copy, cornerSlot (corner, i)) * bpm / 60.0);
     const int before = barsBefore (s, bpm, corner);
     Engine::Transport t { true, 256.0 - before * 4.0, bpm, false, false, false };
     t.corners[(size_t) corner] = true;
@@ -809,7 +809,7 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, int page)
         {
             const int slot = cornerSlot (page - 2, i), vel = p.corners[(size_t) page - 2].rows[(size_t) i].steps[(size_t) c];
             if (vel == 0 || p.at (slot).path.isEmpty()) continue;
-            if (page == 3) hits.push_back ({ c * 0.25 - riseOf (s, slot).seconds * bpm / 60.0, 0.25, slot, vel, -1, false, false, 0.0 });
+            if (page == 3) hits.push_back ({ riseEnd (c) - riseOf (s, slot).seconds * bpm / 60.0, 0.25, slot, vel, -1, false, false, 0.0 });
             else hits.push_back ({ c * 0.25, 0.25, slot, vel, -1 });
         }
     hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Hit& h) { return ! s.audible (h.lane) || (h.slice < 0 ? s.samples[(size_t) h.lane] == nullptr : s.loops[(size_t) h.lane] == nullptr); }), hits.end());

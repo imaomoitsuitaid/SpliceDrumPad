@@ -229,6 +229,7 @@ juce::ValueTree Project::toTree() const
     {
         juce::ValueTree c (k.riser ? "Risers" : "Cymbals");
         c.setProperty ("withFill", k.withFill, nullptr);
+        if (k.riser) c.setProperty ("upToLine", true, nullptr);
         c.setProperty ("every", k.every, nullptr);
         c.setProperty ("shown", k.numRows(), nullptr);
         for (int i = 0; i < k.numRows(); ++i)
@@ -317,6 +318,12 @@ Project Project::fromTree (const juce::ValueTree& t)
                 r.sound.loop = false;
                 const auto s = c.getChild (i)["steps"].toString();
                 for (int b = 0; b < cornerCells; ++b) r.steps[(size_t) b] = (juce::uint8) juce::jlimit (0, 127, s.substring (b * 2, b * 2 + 2).getHexValue32());
+                if (riser && ! c["upToLine"])                   // before v1.10.1 the steps came after the bar line: now it ends on the line
+                {
+                    const auto loudest = *std::max_element (r.steps.begin(), r.steps.end());
+                    r.steps = {};
+                    r.steps.back() = loudest;
+                }
             }
         }
         else if (c.hasType ("Fill") && nextFill < numFills)

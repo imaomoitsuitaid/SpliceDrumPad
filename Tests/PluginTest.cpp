@@ -430,9 +430,10 @@ int main (int argc, char** argv)
             check (std::abs (riseOf (*g.getSnapshot(), ri).seconds - 12 * 15.0 / 176) < 0.001, "length of the riser");
             at (run (none, 40), { 20, 24, 28, 30, 32 }, "it begins so that it ends on the bar line");
             at (play (g, sr, bpm, 26 * 0.25, 8 * st / sr), { 2, 4, 6 }, "playback from the middle of it");
-            steps (ri, { { 4, 100 } });
-            at (run (none, 44), { 24, 32, 34 }, "it can end on a later step");
-            steps (ri, { { 0, 100 } });
+            check (g.project().corners[1].rows[0].steps[15] == 100, "a new one ends on the bar line");
+            steps (ri, { { 11, 100 } });
+            at (run (none, 44), { 16, 24, 26, 32 }, "it can end before the bar line");
+            steps (ri, { { 15, 100 } });
             g.edit ([ri] (Project& q) { q.at (ri).length = secondsToLength (5 * 15.0 / 176); });
             at (run (none, 40), { 24, 28, 30, 32 }, "a shorter riser keeps its end");
             g.edit ([ri] (Project& q) { q.at (ri).length = 1.0f; q.at (ri).mute = true; });
@@ -452,9 +453,9 @@ int main (int argc, char** argv)
             at (run (notes ({ { 16, 27, 40 } }), 44), { 20, 24 }, "MIDI only: a note that ends before the bar line, no crash");
             at (run (notes ({ { 22, 32, 40 } }), 44), { 24, 28, 30, 32 }, "MIDI only: a note from the middle");
             at (run (notes ({ { 0, 32, 40 } }), 44), { 4, 8, 12, 14, 16, 20, 24, 28, 30, 32 }, "MIDI only: a long note, a crash at every bar line");
-            steps (ri, { { 4, 100 } });
-            at (run (notes ({ { 16, 32, 40 } }), 44), { 24, 32, 34 }, "MIDI only: a riser that goes on over the end of the note");
-            steps (ri, { { 0, 100 } });
+            steps (ri, { { 13, 100 } });
+            at (run (notes ({ { 16, 32, 40 } }), 44), { 18, 24, 26, 28, 32 }, "MIDI only: a riser that ends before the bar line");
+            steps (ri, { { 15, 100 } });
             g.edit ([] (Project& q) { q.fill().byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });
             // what is heard is up to the four buttons, whatever the screen shows, also when the DAW renders
             const std::vector<double> all2 { 0, 20, 24, 28, 30, 32 };
@@ -482,6 +483,14 @@ int main (int argc, char** argv)
                 check (Project::fromTree (t).sounds == std::array<bool, 4> { { true, true, false, true } }, "from v1.9.0: what was off stays off");
                 for (auto c2 : t) if (c2.hasType ("Fill")) c2.setProperty ("on", false, nullptr); else if (c2.hasType ("Cymbals")) c2.removeAllChildren (nullptr);
                 check (Project::fromTree (t).sounds == std::array<bool, 4> { { true, false, true, true } }, "one without any sound is on");
+            }
+            {
+                // v1.9.0 and v1.10.0: the steps of a riser came after the bar line
+                auto t = g.project().toTree();
+                auto k2 = t.getChildWithName ("Risers"); k2.removeProperty ("upToLine", nullptr); k2.getChild (0).setProperty ("steps", "00004600", nullptr);
+                const auto old = Project::fromTree (t).corners[1].rows[0].steps;
+                check (old[15] == 0x46 && std::count (old.begin(), old.end(), 0) == 15, "older projects: a riser after the bar line now ends on it");
+                check (Project::fromTree (g.project().toTree()).corners[1].rows[0].steps == g.project().corners[1].rows[0].steps, "new ones stay where they are");
             }
             // files
             juce::AudioBuffer<float> whole;
@@ -513,7 +522,7 @@ int main (int argc, char** argv)
                 const auto moved = Project::fromTree (t);
                 const auto& a2 = moved.corners[0]; const auto& b2 = moved.corners[1];
                 check (moved.sounds[2] && a2.withFill && a2.numRows() == 2 && a2.rows[0].sound.path == crash.getFullPathName() && a2.rows[0].steps[0] == 100 && a2.rows[0].steps[8] == 60 && ! a2.rows[0].sound.mute && a2.rows[1].sound.mute
-                       && moved.sounds[3] && b2.withFill && b2.numRows() == 1 && b2.rows[0].sound.path == riser.getFullPathName() && b2.rows[0].steps[0] == 100, "from v1.8.0: they move to the new pages");
+                       && moved.sounds[3] && b2.withFill && b2.numRows() == 1 && b2.rows[0].sound.path == riser.getFullPathName() && b2.rows[0].steps[15] == 100, "from v1.8.0: they move to the new pages");
                 check (moved.fill().numLayers() == g.project().fill().numLayers() && moved.fill().layers[0].cuts == g.project().fill().layers[0].cuts, "the fill itself stays");
             }
             // alone, over and over
@@ -544,7 +553,7 @@ int main (int argc, char** argv)
             {
                 const auto before = g.project();
                 const int slot = page == 0 ? 0 : page == 1 ? firstLayer : page == 2 ? cy : ri;
-                const auto placed = [&] { const auto& q = g.project(); return page == 0 ? q.pattern().steps[0][3].vel > 0 : page == 1 ? q.fill().firstPlaying (true) < fillCells : q.corners[(size_t) page - 2].rows[0].steps[0] > 0; };
+                const auto placed = [&] { const auto& q = g.project(); return page == 0 ? q.pattern().steps[0][3].vel > 0 : page == 1 ? q.fill().firstPlaying (true) < fillCells : q.corners[(size_t) page - 2].rows[0].steps[page == 2 ? 0 : 15] > 0; };
                 const bool first = g.clear (page, false) && ! placed() && g.project().at (slot).path == before.at (slot).path && ! g.clear (page, false);
                 g.undo();
                 const bool second = placed() && g.clear (page, true) && g.project().at (slot).path.isEmpty() && ! g.clear (page, true);
@@ -1480,11 +1489,12 @@ int main (int argc, char** argv)
                     const auto now2 = [&] (int c) { return (int) v.data().rows[0].steps[(size_t) c]; };
                     e->useSample (sn, e->selected); pump (50);
                     check (v.data().rows[0].sound.path == sn.file.getFullPathName() && p.project().sounds[(size_t) 2 + (size_t) v.corner] && ! e->detail.asLoop.isVisible(), "a sound goes in");
-                    drag (x (4), x (4)); check (now2 (4) == 100 && now2 (0) == 100, "click: on");
+                    drag (x (4), x (4)); check (now2 (4) == 100 && now2 (page == 2 ? 0 : 15) == 100, "click: on");
                     drag (x (4), x (4).translated (0, 30)); check (now2 (4) == 70, "drag down: softer");
                     drag (x (4), x (6)); check (now2 (4) == 0 && now2 (6) == 70, "drag to the side: moves");
                     p.undo(); check (now2 (4) == 70, "one undo step");
                     drag (x (4), x (4)); check (now2 (4) == 0, "click again: off");
+                    if (page == 3) { drag (x (15), x (13)); check (now2 (15) == 0 && now2 (13) == 100, "a riser moves to before the bar line"); drag (x (13), x (15)); }
                     drag (x (8), x (11)); check (now2 (8) == 100 && now2 (9) == 100 && now2 (11) == 100, "paint");
                     drag (x (12), x (9), juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier); check (now2 (8) == 100 && now2 (9) == 0 && now2 (11) == 0, "Ctrl + drag: off");
                     drag (v.row (1).getCentre().toFloat(), v.row (1).getCentre().toFloat()); pump (50);
@@ -1499,7 +1509,7 @@ int main (int argc, char** argv)
                     check (v.row (maxRows - 1).getBottom() <= v.copyRow.getY() && v.find (v.icon (maxRows - 1, V::mute).getCentre()).zone == V::mute, "all fit in the smallest window");
                     shoot (juce::String (argv[2]).replace (".png", page == 2 ? "-cymbals8.png" : "-risers8.png"));
                     ed->setSize (1220, 720); pump (50);
-                    e->clearSteps.onClick(); check (now2 (0) == 0 && ! v.data().empty(), "Clear steps");
+                    e->clearSteps.onClick(); check (now2 (0) == 0 && now2 (15) == 0 && ! v.data().empty(), "Clear steps");
                     e->clearAll.onClick(); check (v.data().empty() && v.rows() == 1 && e->selected == v.slot (0), "Clear all");
                 }
                 e->fillTab.onClick(); pump (50);

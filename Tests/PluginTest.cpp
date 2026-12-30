@@ -960,6 +960,84 @@ int main (int argc, char** argv)
             check (same (p.project(), b), "undo after loading a pattern");
             e->showPage (SpliceDrumPadEditor::Page::sounds);
         }
+        {
+            // ---- shuffle ----
+            e->showPage (SpliceDrumPadEditor::Page::sounds);
+            e->fillTab.onClick();
+            p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 0; });
+            const SampleInfo *phrase = nullptr, *hit = nullptr;
+            for (auto& x : p.library.items()) { if (x.file.getFileName().contains ("fill_176")) phrase = &x; if (x.kind == Kind::snare && ! x.loop) hit = &x; }
+            const auto ph = *phrase, sn = *hit;
+            p.setLaneSample (firstLayer, ph); p.setLaneSample (firstLayer + 1, sn);
+            const auto sorted = [] (const Layer& l) { std::vector<int> v; for (auto& c : l.cuts) v.push_back (c.vel * 100000 + c.part * 100 + c.roll * 10 + c.back); std::sort (v.begin(), v.end()); return v; };
+            for (int length : { 4, 8, 16, 32 })
+            {
+                p.edit ([length] (Project& q) { auto& fl = q.fill(); fl.length = length; fl.every = 4; fl.layers[0].cuts = plainCuts (true, 16, length); fl.layers[1].cuts = plainCuts (false, 1, length); });
+                bool same = true, moved = true, stays = true;
+                for (int n = 0; n < 40; ++n)
+                {
+                    const auto b = p.project().fill();
+                    click (e->fill, e->fill.icon (n % 2, SpliceDrumPadEditor::FillView::shuffle).getCentre().toFloat());
+                    const auto& a = p.project().fill();
+                    const size_t l = (size_t) (n % 2), o = 1 - l;
+                    same = same && sorted (a.layers[l]) == sorted (b.layers[l]) && a.layers[l].sound.path == b.layers[l].sound.path;
+                    moved = moved && a.layers[l].cuts != b.layers[l].cuts;
+                    stays = stays && a.layers[o].cuts == b.layers[o].cuts;
+                    for (int c = 0; c < a.firstCell(); ++c) stays = stays && a.layers[l].cuts[(size_t) c] == b.layers[l].cuts[(size_t) c];
+                }
+                check (same && moved && stays, "shuffle: same steps, new order, only this layer, " + juce::String (length) + " steps");
+            }
+            const auto b4 = p.project().fill().layers[0].cuts;
+            click (e->fill, e->fill.icon (0, SpliceDrumPadEditor::FillView::shuffle).getCentre().toFloat());
+            p.undo();
+            check (p.project().fill().layers[0].cuts == b4, "shuffle is one undo step");
+            p.edit ([] (Project& q) { for (auto& c : q.fill().layers[1].cuts) c = { 100, 1, 0, false }; });
+            const auto c4 = p.project().fill().layers[1].cuts;
+            click (e->fill, e->fill.icon (1, SpliceDrumPadEditor::FillView::shuffle).getCentre().toFloat());
+            check (p.project().fill().layers[1].cuts == c4, "nothing to shuffle when all steps are the same");
+            p.stopAll();
+            p.edit ([] (Project& q) { q.fills = {}; });
+            // ---- fill presets ----
+            p.fillPresets.folder = work.getChildFile ("fill presets");
+            p.fillPresets.folder.deleteRecursively();
+            e->showPage (SpliceDrumPadEditor::Page::sounds);
+            e->fillTab.onClick();
+            e->patternsTab.onClick();
+            check (e->fillPresets.isVisible() && ! e->patternPresets.isVisible() && e->patternsTab.getButtonText() == "Fill presets", "the third tab shows the presets of fills");
+            e->fillPresets.save();
+            check (e->fillPresets.rows.empty(), "an empty fill is not saved");
+            p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 1; });
+            p.setLaneSample (firstLayer, ph); p.setLaneSample (firstLayer + 2, sn);
+            p.chop (0, SpliceDrumPadProcessor::Chop::random);
+            p.edit ([] (Project& q) { auto& fl = q.fill(); fl.every = 8; fl.length = 8; fl.stopDrums = false; fl.layers[2].sound.pan = 0.25f; fl.layers[2].sound.mute = true; fl.layers[2].cuts[30] = { 77, 3, 0, true }; });
+            const auto saved = p.project().fill();
+            e->fillPresets.name.setText ("Mine"); e->fillPresets.save();
+            const auto text = p.fillPresets.folder.getChildFile ("Mine.sdfill").loadFileAsString();
+            check (e->fillPresets.rows.size() == 1 && text.contains ("fill_176") && ! text.contains ("<Lane") && ! text.contains ("every") && ! text.contains ("mute"), "fill preset saved: " + e->fillPresets.rows[0].info);
+            p.edit ([] (Project& q) { q.fills[1].layers[1].sound.path = "x"; q.currentFill = 2; q.fills[2].every = 2; });
+            const auto b = p.project();
+            e->fillPresets.load (0);
+            const auto& c = p.project();
+            const auto& g = c.fill();
+            bool good = c.currentFill == 2 && g.on && g.every == 2 && g.length == 8 && ! g.stopDrums && g.layers[2].sound.pan == 0.25f && ! g.layers[2].sound.mute && g.layers[1].sound.path.isEmpty();
+            for (int l = 0; l < maxLayers; ++l) good = good && g.layers[(size_t) l].cuts == saved.layers[(size_t) l].cuts && g.layers[(size_t) l].sound.path == saved.layers[(size_t) l].sound.path;
+            check (good, "it goes into the fill you see, where it plays stays");
+            check (c.lanes.size() == b.lanes.size() && c.lanes[0].path == b.lanes[0].path && c.pattern().steps == b.pattern().steps && c.fills[1].layers[1].sound.path == "x" && c.master == b.master, "drums and the other fills stay");
+            check (p.isFreeRunning(), "and is heard at once");
+            pump (100);
+            shoot (juce::String (argv[2]).replace (".png", "-fillpresets.png"));
+            p.stopAll();
+            p.undo();
+            check (p.project().fill().empty(), "undo after loading a fill");
+            p.fillPresets.folder.getChildFile ("Bad.sdfill").replaceWithText ("<SpliceDrumPad/>");
+            e->fillPresets.refresh();
+            for (int i = 0; i < 2; ++i) if (e->fillPresets.rows[(size_t) i].name == "Bad") e->fillPresets.load (i);
+            check (p.project().fill().empty(), "a broken one changes nothing");
+            e->drumsTab.onClick();
+            check (e->patternPresets.isVisible() && ! e->fillPresets.isVisible() && e->patternsTab.getButtonText() == "Pattern presets", "back to the drums: presets of patterns");
+            e->showPage (SpliceDrumPadEditor::Page::sounds);
+            p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 0; });
+        }
         ed->setSize (1040, 600); e->selectLane (6);
         p.edit ([] (Project& q) { q.pattern().bars = 4; while (q.lanes.size() < 12) q.lanes.push_back ({}); });
         pump (100);

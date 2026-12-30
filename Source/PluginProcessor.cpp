@@ -144,6 +144,14 @@ void SpliceDrumPadProcessor::chop (int layer, Chop how)
     });
 }
 
+bool SpliceDrumPadProcessor::shuffle (int layer)
+{
+    auto f = proj.fill();
+    if (! shuffleCuts (f, layer, random)) return false;
+    edit ([&] (Project& p) { p.fill().layers[(size_t) layer].cuts = f.layers[(size_t) layer].cuts; });
+    return true;
+}
+
 int SpliceDrumPadProcessor::loopStepsOf (int slot) const
 {
     const auto l = current != nullptr ? current->loops[(size_t) slot] : nullptr;
@@ -195,13 +203,15 @@ int SpliceDrumPadProcessor::loadPreset (const Presets& from, const juce::File& f
     Project preset;
     if (! Presets::read (f, preset)) return -1;
     int left = 0;
+    if (from.fills && preset.fills[0].empty()) return -1;
     edit ([&] (Project& p) { left = from.apply (p, preset); });
     return left;
 }
 
-int SpliceDrumPadProcessor::numMissing() const
+int SpliceDrumPadProcessor::numMissing (bool inFill) const
 {
     int n = 0;
+    if (inFill) { for (int i = 0; i < maxLayers; ++i) n += isMissing (firstLayer + i) ? 1 : 0; return n; }
     for (int i = 0; i < (int) proj.lanes.size(); ++i) n += isMissing (i) ? 1 : 0;
     return n;
 }

@@ -2,24 +2,25 @@
 #include "Model.h"
 
 // ============================================================================
-//  Presets, one file each. Two kinds:
+//  Presets, one file each. Three kinds:
 //    sounds    the kit (sounds, their settings, volume; not mute, solo, lock), in Documents/Splice Drum Pad/Presets. Holds the paths of the
 //              samples, not the samples.
 //    patterns  the steps of one pattern with its swing, in Documents/Splice Drum Pad/Pattern presets
-//  Loading one kind leaves the other alone.
+//    fills     one fill with its samples, settings, cuts and length (not where in the song it plays), in Documents/Splice Drum Pad/Fill presets
+//  Loading one kind leaves the others alone.
 // ============================================================================
 struct Preset
 {
     juce::File file;
     juce::String name, info;
     Pattern pattern;                                            // pattern presets: for the picture in the list
-    std::vector<Kind> kinds;                                    // one per lane of 'pattern'
+    std::vector<Kind> kinds;                                    // one per lane of 'pattern'; for a fill its layers, as steps
 };
 
 struct Presets
 {
     juce::File folder;
-    bool patterns = false;
+    bool patterns = false, fills = false;
 
     std::vector<Preset> list() const;                           // by name
     // Both return the file, or an empty File if it could not be written. add() never replaces a preset: a name in use gets a number.
@@ -32,6 +33,6 @@ struct Presets
     int apply (Project& p, const Project& preset) const;
 
 private:
-    juce::String extension() const { return patterns ? ".sdpattern" : ".sdpreset"; }
+    juce::String extension() const { return fills ? ".sdfill" : patterns ? ".sdpattern" : ".sdpreset"; }
     juce::File freeFile (const juce::String& name) const;
 };

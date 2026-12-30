@@ -30,6 +30,7 @@ public:
     void setLoop (int slot, bool);
     enum class Chop { plain, random, stutter };
     void chop (int layer, Chop);
+    bool shuffle (int layer);                                   // the cuts of this layer in another order. false: nothing to move
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
     // How loud each 16th of the loop is, without the fading tail of a sample that has no tempo, in whole beats
     std::vector<float> phraseLevels (int slot) const;
@@ -39,7 +40,7 @@ public:
 
     // One undo step. Returns how many lanes of the preset found no room, -1 if the file cannot be read.
     int loadPreset (const Presets&, const juce::File&);
-    int numMissing() const;                                     // lanes whose file could not be read
+    int numMissing (bool inFill = false) const;                                     // lanes whose file could not be read
 
     void previewFile (const juce::File&);
     void previewLane (int slot, int cell = -1);
@@ -70,7 +71,7 @@ public:
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &reaper; }
 
     Library& library;
-    Presets presets { exportFolder().getChildFile ("Presets") }, patternPresets { exportFolder().getChildFile ("Pattern presets"), true };
+    Presets presets { exportFolder().getChildFile ("Presets") }, patternPresets { exportFolder().getChildFile ("Pattern presets"), true }, fillPresets { exportFolder().getChildFile ("Fill presets"), false, true };
     Engine engine;
 
     // ---- AudioProcessor ----

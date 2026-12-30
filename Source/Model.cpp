@@ -103,6 +103,26 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
     }
 }
 
+bool shuffleCuts (Fill& f, int layer, juce::Random& r)
+{
+    auto& cuts = f.layers[(size_t) layer].cuts;
+    const auto before = cuts;
+    const int first = f.firstCell();
+    for (int unit : { 2, 1 })                                   // eighths, so it stays a rhythm; 16ths if that changes nothing or is too short
+    {
+        const int n = f.length / unit;
+        if (n < 4) continue;
+        for (int tries = 0; tries < 20; ++tries)
+        {
+            for (int i = n - 1; i > 0; --i)
+                for (int k = 0, j = r.nextInt (i + 1); k < unit; ++k)
+                    std::swap (cuts[(size_t) (first + i * unit + k)], cuts[(size_t) (first + j * unit + k)]);
+            if (cuts != before) return true;
+        }
+    }
+    return false;
+}
+
 void chopStutter (Fill& f, int layer, const std::vector<float>& level)
 {
     const int loopSteps = juce::jmax (1, (int) level.size());
@@ -218,7 +238,7 @@ Project Project::fromTree (const juce::ValueTree& t)
             f.on = c["on"];
             f.stopDrums = c.getProperty ("stopDrums", true);
             const int every = c["every"], length = c["length"];
-            for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;
+            for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
             f.length = juce::jmin (f.length, f.every * 16);
             for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
@@ -234,6 +254,6 @@ Project Project::fromTree (const juce::ValueTree& t)
             }
         }
     }
-    if (p.lanes.empty()) return createDefault();
+    if (p.lanes.empty()) p.lanes = createDefault().lanes;
     return p;
 }

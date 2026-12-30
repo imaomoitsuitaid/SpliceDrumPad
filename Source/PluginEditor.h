@@ -107,7 +107,7 @@ public:
         void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
         void listBoxItemClicked (int, const juce::MouseEvent&) override;
         void listWasScrolled() override { endRename (true); }
-        juce::String getTooltipForRow (int) override { return store.patterns ? "Click: load this pattern, the sounds stay.  Right-click: more" : "Click: load these sounds, the pattern stays.  Right-click: more"; }
+        juce::String getTooltipForRow (int) override { return store.fills ? "Click: load and hear this fill.  Right-click: more" : store.patterns ? "Click: load this pattern, the sounds stay.  Right-click: more" : "Click: load these sounds, the pattern stays.  Right-click: more"; }
         void returnKeyPressed (int row) override { load (row); }
     };
 
@@ -146,8 +146,8 @@ public:
     struct FillView : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
     {
         explicit FillView (SpliceDrumPadEditor&);
-        static constexpr int headWidth = 232, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
-        enum Zone { name, star, dice, mute, solo, cells, none };
+        static constexpr int headWidth = 254, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
+        enum Zone { name, star, dice, shuffle, mute, solo, cells, none };
         struct Spot { int layer = -1; Zone zone = none; int cell = -1; };
         juce::Rectangle<int> row (int layer) const;
         juce::Rectangle<int> icon (int layer, Zone) const;
@@ -248,11 +248,11 @@ public:
     int selected = 0, lastLane = 0, lastLayer = firstLayer;     // slots
 
     Browser browser;
-    PresetList presets, patternPresets;
+    PresetList presets, patternPresets, fillPresets;
     juce::TextButton soundsTab { "Sounds" }, presetsTab { "Sound presets" }, patternsTab { "Pattern presets" };
     enum class Page { sounds, soundPresets, patternPresets };
     void showPage (Page);
-    PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : nullptr; }
+    PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : fillPresets.isVisible() ? &fillPresets : nullptr; }
     juce::TextButton drumsTab { "Drums" }, fillTab { "Fill" };
     void showFill (bool);
     bool inFill() const { return fill.isVisible(); }

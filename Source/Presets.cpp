@@ -83,10 +83,23 @@ static int applyPattern (Project& p, const Project& from)
     return left;
 }
 
-int Presets::apply (Project& p, const Project& preset) const { return patterns ? applyPattern (p, preset) : applySounds (p, preset); }
+// Into the fill you see. Where it plays (every n bars) stays, and it is switched on.
+static int applyFill (Project& p, const Project& from)
+{
+    auto& f = p.fill();
+    const auto before = f;
+    f = from.fills[0];
+    f.on = true;
+    f.every = juce::jmax (before.every, (f.length + 15) / 16);
+    for (auto& l : f.layers) l.sound.mute = l.sound.solo = l.sound.lock = false;
+    return 0;
+}
+
+int Presets::apply (Project& p, const Project& preset) const { return fills ? applyFill (p, preset) : patterns ? applyPattern (p, preset) : applySounds (p, preset); }
 
 bool Presets::nothingToSave (const Project& p) const
 {
+    if (fills) return p.fill().firstPlaying (true) >= fillCells;
     for (size_t i = 0; i < p.lanes.size(); ++i) if (patterns ? hasSteps (p.pattern(), i) : p.lanes[i].path.isNotEmpty()) return false;
     return true;
 }
@@ -120,6 +133,19 @@ static juce::ValueTree onlyTheSounds (const Project& p)
     return t;
 }
 
+static juce::ValueTree onlyTheFill (const Project& p)
+{
+    Project q;
+    q.fills[0] = p.fill();
+    auto t = q.toTree();
+    while (t.getNumChildren() > 0 && ! t.getChild (0).hasType ("Fill")) t.removeChild (0, nullptr);
+    while (t.getNumChildren() > 1) t.removeChild (1, nullptr);
+    for (auto* what : { "current", "currentFill", "swing", "master", "bpm", "followHost" }) t.removeProperty (what, nullptr);
+    for (auto* what : { "on", "every" }) t.getChild (0).removeProperty (what, nullptr);
+    for (auto layer : t.getChild (0)) for (auto* what : { "mute", "solo", "lock" }) layer.removeProperty (what, nullptr);
+    return t;
+}
+
 std::vector<Preset> Presets::list() const
 {
     std::vector<Preset> out;
@@ -129,6 +155,22 @@ std::vector<Preset> Presets::list() const
         out.push_back ({ f, f.getFileNameWithoutExtension(), {}, {}, {} });
         auto& e = out.back();
         if (! read (f, p)) { e.info = "Cannot be read"; continue; }
+        if (fills)
+        {
+            const auto& f = p.fills[0];
+            int layers = 0;
+            e.pattern.bars = f.length > 16 ? 2 : 1;
+            for (auto& l : f.layers)
+            {
+                if (l.sound.path.isEmpty()) continue;
+                const int n = e.pattern.numSteps();
+                for (int c = fillCells - f.length; c < fillCells; ++c) e.pattern.steps[(size_t) layers][(size_t) (n - fillCells + c)] = { l.cuts[(size_t) c].vel, 1 };
+                e.kinds.push_back (l.sound.kind);
+                ++layers;
+            }
+            e.info = juce::String (f.length == 4 ? "1 beat" : f.length == 8 ? "2 beats" : f.length == 16 ? "1 bar" : "2 bars") + ",  " + juce::String (layers) + (layers == 1 ? " layer" : " layers");
+            continue;
+        }
         e.info = describe (p, patterns);
         if (patterns) { e.pattern = p.pattern(); for (auto& l : p.lanes) e.kinds.push_back (l.kind); }
     }
@@ -139,7 +181,7 @@ std::vector<Preset> Presets::list() const
 juce::File Presets::freeFile (const juce::String& name) const
 {
     auto base = juce::File::createLegalFileName (name).trim().trimCharactersAtEnd (". ");
-    if (base.isEmpty()) base = patterns ? "Pattern 1" : "Preset 1";
+    if (base.isEmpty()) base = fills ? "Fill 1" : patterns ? "Pattern 1" : "Preset 1";
     if (! folder.getChildFile (base + extension()).exists()) return folder.getChildFile (base + extension());
     // "Preset 1" -> "Preset 2", "Chorus" -> "Chorus 2"
     const auto stem = base.trimCharactersAtEnd ("0123456789");
@@ -152,7 +194,7 @@ juce::File Presets::freeFile (const juce::String& name) const
 
 bool Presets::write (const juce::File& f, const Project& p) const
 {
-    const auto xml = (patterns ? onlyThePattern (p) : onlyTheSounds (p)).createXml();
+    const auto xml = (fills ? onlyTheFill (p) : patterns ? onlyThePattern (p) : onlyTheSounds (p)).createXml();
     return xml != nullptr && f.getParentDirectory().createDirectory().wasOk() && xml->writeTo (f);
 }
 
@@ -161,7 +203,7 @@ bool Presets::read (const juce::File& f, Project& p)
     const auto xml = juce::parseXML (f);
     if (xml == nullptr) return false;
     const auto t = juce::ValueTree::fromXml (*xml);
-    if (! t.hasType ("SpliceDrumPad") || ! t.getChildWithName ("Lane").isValid()) return false;
+    if (! t.hasType ("SpliceDrumPad") || ! (t.getChildWithName ("Lane").isValid() || t.getChildWithName ("Fill").isValid())) return false;
     p = Project::fromTree (t);
     return true;
 }

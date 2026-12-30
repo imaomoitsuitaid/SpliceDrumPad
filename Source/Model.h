@@ -75,10 +75,10 @@ struct Fill
     int firstCell() const { return fillCells - length; }
     bool empty() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
     // The drums go on until the first cell that plays something
-    int firstPlaying() const
+    int firstPlaying (bool evenIfMuted = false) const
     {
         for (int c = firstCell(); c < fillCells; ++c)
-            for (auto& l : layers) if (l.cuts[(size_t) c].vel > 0 && l.sound.path.isNotEmpty() && ! l.sound.mute) return c;
+            for (auto& l : layers) if (l.cuts[(size_t) c].vel > 0 && l.sound.path.isNotEmpty() && (evenIfMuted || ! l.sound.mute)) return c;
         return fillCells;
     }
     // which cell the k-th 16th of the song is, -1 = none
@@ -95,6 +95,7 @@ inline bool isLayer (int slot) { return slot >= firstLayer; }
 std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
 // Ready-made ways to cut the part of a layer that plays. level = how loud each 16th of its loop is: nearly silent ones are not picked.
 void chopRandom (Fill&, int layer, const std::vector<float>& level, juce::Random&);  // parts swapped, repeated, turned round
+bool shuffleCuts (Fill&, int layer, juce::Random&);                                    // what is there now in another order, nothing added or lost. false: nothing to move
 void chopStutter (Fill&, int layer, const std::vector<float>& level);                // repeats that get faster towards the bar line
 
 struct Project

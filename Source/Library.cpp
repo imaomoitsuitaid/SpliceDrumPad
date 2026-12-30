@@ -55,6 +55,11 @@ bool isRiser (const juce::String& fileName)
         || (any (w, { "sweep", "sweeps", "whoosh" }) && any (w, { "up" }));
 }
 
+bool isRiser (const SampleInfo& s)
+{
+    return isRiser (s.file.getFileName()) || any (words (s.file.getParentDirectory().getFileName()), { "riser", "risers", "uplifter", "uplifters", "swell", "swells" });
+}
+
 static bool isMusical (const juce::StringArray& w)
 {
     return any (w, { "bass", "basses", "vocal", "vocals", "vox", "chord", "chords", "synth", "synths", "melody", "melodic", "lead", "leads", "pad", "pads", "guitar",

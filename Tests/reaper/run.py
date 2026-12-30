@@ -91,7 +91,7 @@ def drag(n):
         shot("fillpage.png")
     if n == 3:
         press(r.left + 380, r.top + 103); release()                                # back to the drums
-        press(r.right - 100, r.top + 103); release(); shot("existing.png")
+        press(r.right - 310, r.top + 103); release(); shot("existing.png")
     x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * { 1: .45, 2: .25, 3: .25, 4: .33 }[n])        # below the tracks, then on the track of the plug-in
     press(x, y)
     for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)

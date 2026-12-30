@@ -222,12 +222,21 @@ juce::ValueTree Project::toTree() const
             if (! l.unshuffled.empty()) write ("unshuffled", l.unshuffled);
             c.appendChild (y, nullptr);
         }
-        for (int k = 0; k < f.numEnds(); ++k)
+        t.appendChild (c, nullptr);
+    }
+    for (auto& k : corners)
+    {
+        juce::ValueTree c (k.riser ? "Risers" : "Cymbals");
+        c.setProperty ("on", k.on, nullptr);
+        c.setProperty ("withFill", k.withFill, nullptr);
+        c.setProperty ("every", k.every, nullptr);
+        c.setProperty ("shown", k.numRows(), nullptr);
+        for (int i = 0; i < k.numRows(); ++i)
         {
-            const auto& e = f.ends[(size_t) k];
-            auto y = soundToTree (e.sound, "End");
-            y.setProperty ("lead", e.lead, nullptr);
-            for (int b = 0; b < 4; ++b) y.setProperty ("beat" + juce::String (b + 1), (int) e.beats[(size_t) b], nullptr);
+            auto y = soundToTree (k.rows[(size_t) i].sound, "Row");
+            juce::String s;                                     // two hex digits per step
+            for (auto v : k.rows[(size_t) i].steps) s << juce::String::toHexString ((int) v).paddedLeft ('0', 2);
+            y.setProperty ("steps", s, nullptr);
             c.appendChild (y, nullptr);
         }
         t.appendChild (c, nullptr);
@@ -246,6 +255,32 @@ Project Project::fromTree (const juce::ValueTree& t)
     p.bpm = juce::jlimit (30.0, 400.0, (double) t.getProperty ("bpm", 176.0));
     p.followHost = t.getProperty ("followHost", true);
     int pat = 0, nextFill = 0;
+    // v1.8.0 kept cymbals and risers inside each fill. They move to their own pages; those of fills that were not in use come muted.
+    auto fromFill = [&p] (const juce::ValueTree& y, bool inUse, bool fillWasOn)
+    {
+        const bool riser = y["lead"];
+        auto& k = p.corners[riser ? 1 : 0];
+        Accent a (riser);
+        a.sound = soundFromTree (y);
+        a.sound.loop = false;
+        if (a.sound.path.isEmpty()) return;
+        if (! riser) for (int b = 0; b < 4; ++b) a.steps[(size_t) b * 4] = (juce::uint8) juce::jlimit (0, 127, (int) y["beat" + juce::String (b + 1)]);
+        for (auto& r : k.rows) if (r.sound.path == a.sound.path && r.steps == a.steps) return;
+        if (! inUse) a.sound.mute = true;
+        if (inUse) { k.on = fillWasOn; k.withFill = true; }
+        k.insert (k.empty() ? 0 : k.numRows(), a);
+        if (k.numRows() > 1 && k.rows[(size_t) k.numRows() - 1].sound.path.isEmpty()) k.shown = k.numRows() - 1;
+    };
+    for (bool inUse : { true, false })
+    {
+        int n = 0;
+        for (auto c : t)
+        {
+            if (! c.hasType ("Fill")) continue;
+            const bool current = n++ == p.currentFill;
+            if (current == inUse) for (auto y : c) if (y.hasType ("End")) fromFill (y, inUse, c.getProperty ("on", true));
+        }
+    }
     for (auto c : t)
     {
         if (c.hasType ("Lane") && (int) p.lanes.size() < maxLanes)
@@ -267,6 +302,24 @@ Project Project::fromTree (const juce::ValueTree& t)
                 }
             }
         }
+        else if (c.hasType ("Cymbals") || c.hasType ("Risers"))
+        {
+            const bool riser = c.hasType ("Risers");
+            auto& k = p.corners[riser ? 1 : 0];
+            k = Corner (riser);
+            k.on = c["on"];
+            k.withFill = c["withFill"];
+            k.shown = juce::jlimit (1, maxRows, (int) c["shown"]);
+            for (int n : { 1, 2, 4, 8, 16 }) if ((int) c["every"] == n) k.every = n;
+            for (int i = 0; i < juce::jmin (maxRows, c.getNumChildren()); ++i)
+            {
+                auto& r = k.rows[(size_t) i];
+                r.sound = soundFromTree (c.getChild (i));
+                r.sound.loop = false;
+                const auto s = c.getChild (i)["steps"].toString();
+                for (int b = 0; b < cornerCells; ++b) r.steps[(size_t) b] = (juce::uint8) juce::jlimit (0, 127, s.substring (b * 2, b * 2 + 2).getHexValue32());
+            }
+        }
         else if (c.hasType ("Fill") && nextFill < numFills)
         {
             auto& f = p.fills[(size_t) nextFill++];
@@ -278,21 +331,10 @@ Project Project::fromTree (const juce::ValueTree& t)
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
             f.length = juce::jmin (f.length, f.every * 16);
-            int nextLayer = 0, nextEnd = 0;
-            for (int i = 0; i < c.getNumChildren(); ++i)
+            for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
             {
-                if (const auto y = c.getChild (i); y.hasType ("End"))
-                {
-                    if (nextEnd >= maxEnds) continue;
-                    auto& e = f.ends[(size_t) nextEnd++];
-                    e.sound = soundFromTree (y);
-                    e.sound.loop = false;
-                    e.lead = y["lead"];
-                    for (int b = 0; b < 4; ++b) e.beats[(size_t) b] = (juce::uint8) juce::jlimit (0, 127, (int) y["beat" + juce::String (b + 1)]);
-                    continue;
-                }
-                if (nextLayer >= maxLayers) continue;
-                auto& l = f.layers[(size_t) nextLayer++];
+                if (! c.getChild (i).hasType ("Layer")) break;
+                auto& l = f.layers[(size_t) i];
                 l.sound = soundFromTree (c.getChild (i));
                 auto read = [&] (const char* name, auto& all)
                 {

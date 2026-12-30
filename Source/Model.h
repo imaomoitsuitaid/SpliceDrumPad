@@ -19,7 +19,9 @@ inline const char* kindName (Kind k)
 }
 
 // The layers of a fill are lanes too. Their place among all sounds ("slot") comes after the lanes and the preview.
-constexpr int numFills = 4, maxLayers = 8, fillCells = 32, maxEnds = 4;
+constexpr int numFills = 4, maxLayers = 8, fillCells = 32;
+// Two more pages with rows of sounds: cymbals, which ring on from where they start, and risers, which end there.
+constexpr int numCorners = 2, maxRows = 8, cornerCells = 16;
 constexpr int maxLanes = 12, numPatterns = 8, maxSteps = 64, firstNote = 36;
 // Over MIDI the 16ths of a loop are notes from C4 (60) up, above the drums; see Snapshot::loopSpot().
 constexpr int firstLoopNote = 60, loopNotes = 64;
@@ -67,16 +69,6 @@ struct Layer
     Layer() { sound.kind = Kind::fill; }
 };
 
-// What the fill leads to: a crash, an impact... on the beats of the bar that follows, never cut up. Or a riser, which ends on the bar line.
-struct Ending
-{
-    Lane sound;
-    bool lead = false;                                          // true: ends on the bar line, 'beats' do not count
-    std::array<juce::uint8, 4> beats { { 100, 0, 0, 0 } };      // strength on the beats after the bar line, 0 = silent
-    explicit Ending (Kind k = Kind::fx) { sound.kind = k; }
-};
-inline std::array<Ending, maxEnds> noEnds() { return { Ending (Kind::cymbal), Ending(), Ending(), Ending() }; }
-
 // Plays in the last 16ths before every n-th bar line of the song
 struct Fill
 {
@@ -107,17 +99,8 @@ struct Fill
         layers[(size_t) maxLayers - 1] = {};
         shown = juce::jmax (1, n - 1);
     }
-    std::array<Ending, maxEnds> ends = noEnds();
-    int numEnds() const { int n = 0; for (int i = 0; i < maxEnds; ++i) if (ends[(size_t) i].sound.path.isNotEmpty()) n = i + 1; return n; }     // up to the last one in use
-    void removeEnd (int at)
-    {
-        for (int i = at; i + 1 < maxEnds; ++i) ends[(size_t) i] = ends[(size_t) i + 1];
-        ends[(size_t) maxEnds - 1] = Ending();
-        if (numEnds() == 0) ends = noEnds();
-    }
     int firstCell() const { return fillCells - length; }
-    bool noLayers() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
-    bool empty() const { return noLayers() && numEnds() == 0; }
+    bool empty() const { for (auto& l : layers) if (l.sound.path.isNotEmpty()) return false; return true; }
     // The drums go on until the first cell that plays something
     int firstPlaying (bool evenIfMuted = false) const
     {
@@ -133,10 +116,53 @@ struct Fill
     }
 };
 
-constexpr int firstLayer = maxLanes + 1, firstEnd = firstLayer + maxLayers, maxSlots = firstEnd + maxEnds;
-inline bool isLayer (int slot) { return slot >= firstLayer && slot < firstEnd; }
-inline bool isEnd (int slot) { return slot >= firstEnd; }
-inline bool ofFill (int slot) { return slot >= firstLayer; }
+// One bar in 16ths, the one that begins on every n-th bar line of the song. Never cut up, never stretched.
+struct Accent
+{
+    Lane sound;
+    std::array<juce::uint8, cornerCells> steps {};              // strength, 0 = silent. A riser ends there
+    explicit Accent (bool riser = false) { sound.kind = riser ? Kind::fx : Kind::cymbal; steps[0] = 100; }
+};
+
+struct Corner
+{
+    bool riser = false;                                         // which of the two it is
+    bool on = false, withFill = false;                          // withFill: right after the fill, wherever that is, instead of every n bars
+    int every = 4, shown = 1;
+    std::array<Accent, maxRows> rows;
+    explicit Corner (bool isRiser = false) : riser (isRiser) { rows.fill (Accent (isRiser)); }
+    int numRows() const
+    {
+        int n = juce::jlimit (1, maxRows, shown);
+        for (int i = n; i < maxRows; ++i) if (rows[(size_t) i].sound.path.isNotEmpty()) n = i + 1;
+        return n;
+    }
+    bool insert (int at, const Accent& a)                       // false: no room
+    {
+        const int n = numRows();
+        if (n >= maxRows) return false;
+        for (int i = n; i > at; --i) rows[(size_t) i] = rows[(size_t) i - 1];
+        rows[(size_t) at] = a;
+        shown = n + 1;
+        return true;
+    }
+    void remove (int at)
+    {
+        const int n = numRows();
+        for (int i = at; i + 1 < maxRows; ++i) rows[(size_t) i] = rows[(size_t) i + 1];
+        rows[(size_t) maxRows - 1] = Accent (riser);
+        shown = juce::jmax (1, n - 1);
+    }
+    bool empty() const { for (auto& r : rows) if (r.sound.path.isNotEmpty()) return false; return true; }
+    bool plays() const { return on && ! empty(); }
+};
+
+constexpr int firstLayer = maxLanes + 1, firstCorner = firstLayer + maxLayers, maxSlots = firstCorner + numCorners * maxRows;
+inline bool isLayer (int slot) { return slot >= firstLayer && slot < firstCorner; }
+inline bool isCorner (int slot) { return slot >= firstCorner; }
+inline int cornerOf (int slot) { return (slot - firstCorner) / maxRows; }      // 0 cymbals, 1 risers
+inline int rowOf (int slot) { return (slot - firstCorner) % maxRows; }
+inline int cornerSlot (int corner, int row) { return firstCorner + corner * maxRows + row; }
 // A loop as it was recorded, its end on the bar line; a one-shot once, at the start of the fill
 std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
 // Ready-made ways to cut the part of a layer that plays. level = how loud each 16th of its loop is: nearly silent ones are not picked.
@@ -150,6 +176,7 @@ struct Project
     std::vector<Lane> lanes;
     std::array<Pattern, numPatterns> patterns;
     std::array<Fill, numFills> fills;
+    std::array<Corner, numCorners> corners { { Corner (false), Corner (true) } };
     int current = 0, currentFill = 0;
     float swing = 0.0f, master = 0.0f;                          // 0..1, dB
     double bpm = 176.0;                                         // used while the DAW is stopped; follows the DAW
@@ -162,8 +189,8 @@ struct Project
     const Fill& fill() const       { return fills[(size_t) currentFill]; }
 
     // Any sound by its slot
-    bool has (int slot) const      { return ofFill (slot) ? slot < maxSlots : slot >= 0 && slot < (int) lanes.size(); }
-    Lane& at (int slot)            { return isEnd (slot) ? fill().ends[(size_t) (slot - firstEnd)].sound : isLayer (slot) ? fill().layers[(size_t) (slot - firstLayer)].sound : lanes[(size_t) slot]; }
+    bool has (int slot) const      { return slot >= firstLayer ? slot < maxSlots : slot >= 0 && slot < (int) lanes.size(); }
+    Lane& at (int slot)            { return isCorner (slot) ? corners[(size_t) cornerOf (slot)].rows[(size_t) rowOf (slot)].sound : isLayer (slot) ? fill().layers[(size_t) (slot - firstLayer)].sound : lanes[(size_t) slot]; }
     const Lane& at (int slot) const { return const_cast<Project*> (this)->at (slot); }
 
     static Project createDefault();

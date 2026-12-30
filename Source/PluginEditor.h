@@ -63,7 +63,7 @@ public:
         juce::TextButton folder { "Folder..." }, rescan { "Rescan" };
         SearchBox search;
         juce::OwnedArray<juce::TextButton> kinds;               // the first one: All
-        juce::ToggleButton favourites { "Favorites only" }, dry { "Dry only" };
+        juce::ToggleButton favourites { "Favorites only" }, dry { "Dry only" }, risers { "Risers only" };     // risers: instead of dry, on that page
         juce::Label count;
         juce::ListBox list { {}, this };
         int kind = -1;
@@ -147,7 +147,7 @@ public:
     {
         explicit FillView (SpliceDrumPadEditor&);
         static constexpr int headWidth = 278, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
-        enum Zone { name, star, dice, shuffle, reset, mute, solo, cells, none };
+        enum Zone { name, star, dice, shuffle, reset, mute, solo, cells, none, add, addDice };
         struct Spot { int layer = -1; Zone zone = none; int cell = -1; };
         juce::Rectangle<int> row (int layer) const;
         juce::Rectangle<int> icon (int layer, Zone) const;
@@ -162,12 +162,15 @@ public:
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         juce::String getTooltip() override;
         bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("sample:"); }
-        void itemDragMove (const SourceDetails& d) override { dropLayer = find (d.localPosition).layer; dropEnd = findEnd (d.localPosition).end; repaint(); }
-        void itemDragExit (const SourceDetails&) override { dropLayer = dropEnd = -1; repaint(); }
+        void itemDragMove (const SourceDetails& d) override { const auto s = find (d.localPosition); dropLayer = s.zone == add || s.zone == addDice ? rows() : s.layer; repaint(); }
+        void itemDragExit (const SourceDetails&) override { dropLayer = -1; repaint(); }
         void itemDropped (const SourceDetails&) override;
         void refresh();
         void cutMenu (int layer, int cell);
         void layerMenu (int layer);
+        void addLayer();
+        void addRandom();
+        bool hasAddRow() const { return rows() < maxLayers; }       // below the last layer
         bool canReset (int layer) const;
         void silence();                                         // the selected cell
         void setPart (int part);                                // of the sample, for the selected cell
@@ -177,29 +180,12 @@ public:
         SpliceDrumPadEditor& ed;
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
         juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
-        juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" }, clearAll { "Clear fill" };
-        juce::TextButton addRow { "+ Layer" }, copyRow { "Copy layer" }, removeRow { "Remove" };
+        juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
+        juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
         int rows() const { return ed.proc.project().fill().numLayers(); }
         void chose (int layer, const juce::String& done);       // after adding, copying or removing one
         void copyLayer (int layer);
         void removeLayer (int layer);
-        // The corner behind the bar line: cymbals and FX for the bar that follows
-        enum class EndZone { none, name, dice, mute, solo, lead, beat };
-        struct EndSpot { int end = -1; EndZone zone = EndZone::none; int beat = -1; };
-        int endsWidth() const { return juce::jlimit (140, 230, (getWidth() - headWidth) * 3 / 10); }
-        juce::Rectangle<int> endsArea() const;                  // with its title
-        int endRows() const { return juce::jmin (maxEnds, ed.proc.project().fill().numEnds() + 1); }      // the last one is for the next sound
-        juce::Rectangle<int> endRow (int end) const;
-        juce::Rectangle<int> endIcon (int end, EndZone) const;
-        juce::Rectangle<float> endCell (int end, int beat) const;   // beat -1: leads to the bar line
-        EndSpot findEnd (juce::Point<int>) const;
-        void paintEnds (juce::Graphics&);
-        void endMenu (int end);
-        void setBeat (int end, int beat, int vel, bool drag = false);
-        int dropEnd = -1, pressedEnd = -1, pressedBeat = -1, pressedVel = 0;
-        bool beatDragged = false;
-        std::array<float, maxEnds> endLight {};
-        std::array<int, maxEnds> endSeen {};
         juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
@@ -230,6 +216,54 @@ public:
         struct Peaks { LoopPtr of; std::vector<float> values; };
         static constexpr int peaksPerStep = 10;
         std::array<Peaks, maxLayers> peaks;
+    };
+
+    // The pages for cymbals and for risers: rows of sounds over one bar, the one after every n-th bar line
+    struct CornerView : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
+    {
+        CornerView (SpliceDrumPadEditor&, int corner);
+        static constexpr int headWidth = FillView::headWidth, headerHeight = 40, rulerHeight = 20, footerHeight = 32;
+        enum Zone { name, star, dice, mute, solo, cells, none, add, addDice };
+        struct Spot { int row = -1; Zone zone = none; int cell = -1; };
+        const Corner& data() const { return ed.proc.project().corners[(size_t) corner]; }
+        int rows() const { return data().numRows(); }
+        bool hasAddRow() const { return rows() < maxRows; }
+        int slot (int r) const { return cornerSlot (corner, r); }
+        juce::Rectangle<int> row (int r) const;
+        juce::Rectangle<int> icon (int r, Zone) const;
+        juce::Rectangle<float> cell (int r, int c) const;
+        Spot find (juce::Point<int>) const;
+        void resized() override;
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+        juce::String getTooltip() override;
+        bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("sample:"); }
+        void itemDragMove (const SourceDetails& d) override { const auto s = find (d.localPosition); dropRow = s.zone == add || s.zone == addDice ? rows() : s.row; repaint(); }
+        void itemDragExit (const SourceDetails&) override { dropRow = -1; repaint(); }
+        void itemDropped (const SourceDetails&) override;
+        void refresh();
+        void rowMenu (int r);
+        void addRow();
+        void addRandom();
+        void chose (int r, const juce::String& done);
+        void setStep (int r, int c, int vel) { ed.proc.edit ([=, this] (Project& p) { p.corners[(size_t) corner].rows[(size_t) r].steps[(size_t) c] = (juce::uint8) juce::jlimit (0, 127, vel); }, "corner"); }
+
+        SpliceDrumPadEditor& ed;
+        const int corner;
+        juce::ToggleButton on, withFill { "Right after the fill" };
+        juce::OwnedArray<juce::TextButton> every;
+        juce::Label everyLabel, barsLabel;
+        juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
+        juce::Rectangle<int> note;
+        int dropRow = -1;
+        // what the mouse is doing with the steps
+        enum class Doing { nothing, painting, erasing, holding, moving, strength } doing = Doing::nothing;     // holding: a step that is on, the direction is still open
+        int heldRow = -1, heldCell = -1, heldVel = 0;
+        std::array<float, maxRows> light {};
+        std::array<int, maxRows> seen {};
     };
 
     // Waveform and knobs of the selected lane
@@ -268,15 +302,15 @@ public:
     };
 
     void selectLane (int lane, bool showKind = true);
-    int inRange (int slotOfFill) const;                         // the nearest one that is on the screen
     void useSample (const SampleInfo&, int lane);
     void message (const juce::String&, bool problem = false);
     Lane laneCopy() const { return proc.project().at (selected); }
-    bool isPlaying() const { return proc.playingStep() >= 0 || proc.playingCell() >= 0; }
+    bool isPlaying() const { return proc.playingStep() >= 0 || proc.playingCell() >= 0 || proc.playingCorner (0) >= 0 || proc.playingCorner (1) >= 0; }
 
     SpliceDrumPadProcessor& proc;
     Look look;
-    int selected = 0, lastLane = 0, lastLayer = firstLayer;     // slots
+    int selected = 0;                                           // slot
+    int inRange (int slot) const;                               // the nearest one that is on the screen
 
     Browser browser;
     PresetList presets, patternPresets, fillPresets;
@@ -284,11 +318,16 @@ public:
     enum class Page { sounds, soundPresets, patternPresets };
     void showPage (Page);
     PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : fillPresets.isVisible() ? &fillPresets : nullptr; }
-    juce::TextButton drumsTab { "Drums" }, fillTab { "Fill" };
-    void showFill (bool);
+    juce::TextButton drumsTab { "Drums" }, fillTab { "Fill" }, cymbalsTab { "Cymbals" }, risersTab { "Risers" };
+    juce::TextButton clearSteps { "Clear steps" }, clearAll { "Clear all" };      // the same on every page
+    void clearPage (bool soundsToo);
+    void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers
+    void showFill (bool b) { showTab (b ? 1 : 0); }
+    int tab() const { return fill.isVisible() ? 1 : cymbals.isVisible() ? 2 : risers.isVisible() ? 3 : 0; }
     bool inFill() const { return fill.isVisible(); }
     Grid grid;
     FillView fill;
+    CornerView cymbals, risers;
     Detail detail;
 
     void randomSounds();                                        // of the page you see
@@ -304,7 +343,7 @@ private:
     juce::TextButton updateButton;
     juce::Label updateLabel;
 
-    juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, clear { "Clear" }, addLane { "+ Add lane" };
+    juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, addLane { "+ Add lane" };
     juce::OwnedArray<juce::TextButton> patternButtons, barButtons;
     Knob swing, master;
     juce::ToggleButton follow { "Play with DAW" }, existing { "On existing tracks" };       // existing: for the drag of single hits, REAPER only
@@ -315,4 +354,5 @@ private:
     juce::uint32 messageTime = 0;
     bool updating = false;
     int lastStep = -2, lastCell = -2;
+    std::array<int, numCorners> lastCorner { { -2, -2 } };
 };

@@ -72,7 +72,7 @@ static void putSample (Project& p, int slot, const SampleInfo& s)
     l.loopSteps = 0;
     l.start = 0.0f;
     l.reverse = false;
-    if (ofFill (slot)) return;
+    if (slot >= firstLayer) return;
     auto& steps = p.pattern().steps[(size_t) slot];
     if (newLoop && std::none_of (steps.begin(), steps.end(), [] (const Step& x) { return x.vel > 0; }))
         steps.fill ({ 100, 1 });                                // a loop should be heard at once: all steps on
@@ -89,22 +89,16 @@ static int stepsAtTempo (const SampleInfo& s, double bpm)
 
 void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool ownUndoStep)
 {
-    if (isEnd (slot))
+    if (isCorner (slot))
     {
-        const auto& before = proj.fill().ends[(size_t) (slot - firstEnd)];
-        // where it plays follows from the name, until you have put it somewhere else yourself
-        const auto usual = [] (bool riser) { Ending e; e.lead = riser; return e; };
-        const auto was = usual (isRiser (juce::File (before.sound.path).getFileName())), is = usual (isRiser (s.file.getFileName()));
-        const bool untouched = before.sound.path.isEmpty() || (before.lead == was.lead && before.beats == was.beats);
+        const bool first = proj.corners[(size_t) cornerOf (slot)].empty();
         edit ([&] (Project& p)
         {
             putSample (p, slot, s);
-            auto& e = p.fill().ends[(size_t) (slot - firstEnd)];
-            e.sound.kind = s.kind;
-            e.sound.loop = false;
-            if (untouched) { e.lead = is.lead; e.beats = is.beats; }
-            if (proj.fill().noLayers() && before.sound.path.isEmpty()) p.fill().on = true;
-        });
+            p.at (slot).kind = s.kind;
+            p.at (slot).loop = false;
+            if (first) p.corners[(size_t) cornerOf (slot)].on = true;
+        }, ownUndoStep ? "" : "layer");
         return;
     }
     if (! isLayer (slot))
@@ -115,7 +109,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
     const auto i = (size_t) (slot - firstLayer);
     const auto before = proj.fill().layers[i];
     const int length = proj.fill().length;
-    const bool first = proj.fill().noLayers();
+    const bool first = proj.fill().empty();
     // cuts made by hand stay when another sound is tried out
     const bool plain = before.sound.path.isEmpty() || before.sound.loop != cutByTempo (s) || before.cuts == plainCuts (before.sound.loop, phraseSteps (slot), length);
     const auto old = plainCuts (before.sound.loop, phraseSteps (slot), length);
@@ -147,7 +141,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
 
 void SpliceDrumPadProcessor::setLoop (int slot, bool on)
 {
-    if (isEnd (slot)) return;
+    if (isCorner (slot)) return;
     endGroup();
     edit ([&] (Project& p) { p.at (slot).loop = on; }, "loop");
     if (isLayer (slot)) edit ([&] (Project& p) { auto& l = p.fill().layers[(size_t) (slot - firstLayer)]; l.cuts = plainCuts (on, phraseSteps (slot), p.fill().length); l.unshuffled.clear(); }, "loop");
@@ -205,7 +199,88 @@ int SpliceDrumPadProcessor::removeLayer (int layer)
     return juce::jmin (layer, proj.fill().numLayers() - 1);
 }
 
-void SpliceDrumPadProcessor::removeEnd (int i) { edit ([i] (Project& p) { p.fill().removeEnd (i); }); }
+int SpliceDrumPadProcessor::addRow (int c)
+{
+    const int n = proj.corners[(size_t) c].numRows();
+    if (n >= maxRows) return -1;
+    edit ([=] (Project& p) { p.corners[(size_t) c].insert (n, Accent (c == 1)); });
+    return n;
+}
+
+int SpliceDrumPadProcessor::duplicateRow (int c, int row)
+{
+    if (proj.corners[(size_t) c].numRows() >= maxRows) return -1;
+    edit ([=] (Project& p) { auto& k = p.corners[(size_t) c]; const auto a = k.rows[(size_t) row]; k.insert (row + 1, a); });
+    return row + 1;
+}
+
+int SpliceDrumPadProcessor::removeRow (int c, int row)
+{
+    edit ([=] (Project& p) { p.corners[(size_t) c].remove (row); });
+    return juce::jmin (row, proj.corners[(size_t) c].numRows() - 1);
+}
+
+int SpliceDrumPadProcessor::addRandom (int page, bool favouritesOnly, bool dryOnly)
+{
+    const int n = page == 1 ? proj.fill().numLayers() : proj.corners[(size_t) page - 2].numRows();
+    if (n >= (page == 1 ? maxLayers : maxRows)) return -1;
+    std::vector<const SampleInfo*> pool;
+    for (auto& s : library.items())
+    {
+        const auto name = s.file.getFullPathName();
+        bool there = false;                                     // not one that is in here already
+        for (int i = 0; i < n; ++i) there = there || proj.at (page == 1 ? firstLayer + i : cornerSlot (page - 2, i)).path == name;
+        const bool fits = page == 1 ? s.kind == Kind::fill : page == 3 ? isRiser (s) : s.kind == Kind::cymbal && ! s.loop && ! isRiser (s);
+        if (fits && ! there && (! favouritesOnly || s.favourite) && (! dryOnly || page == 3 || s.loop || s.isDry())) pool.push_back (&s);
+    }
+    if (pool.empty()) return -2;
+    const auto pick = *pool[(size_t) random.nextInt ((int) pool.size())];
+    const bool unused = page == 1 ? proj.fill().empty() : proj.corners[(size_t) page - 2].empty();        // then the first row takes it
+    const int slot = (page == 1 ? firstLayer : cornerSlot (page - 2, 0)) + (unused ? 0 : n);
+    endGroup();
+    if (! unused) edit ([=] (Project& p) { if (page == 1) p.fill().insert (n, {}); else p.corners[(size_t) page - 2].insert (n, Accent (page == 3)); }, "layer");
+    setLaneSample (slot, pick, false);
+    endGroup();
+    return slot;
+}
+
+bool SpliceDrumPadProcessor::clear (int page, bool all)
+{
+    const auto change = [=] (Project& p)
+    {
+        bool any = false;
+        if (page == 0)
+        {
+            for (auto& l : p.pattern().steps) { any = any || std::any_of (l.begin(), l.end(), [] (const Step& s) { return s.vel > 0; }); l.fill ({}); }
+            if (all) for (auto& l : p.lanes) if (! l.lock) { any = any || l.path.isNotEmpty(); l.path.clear(); }
+        }
+        else if (page == 1)
+        {
+            auto& f = p.fill();
+            for (auto& l : f.layers)
+            {
+                any = any || (l.sound.path.isNotEmpty() && (all || std::any_of (l.cuts.begin(), l.cuts.end(), [] (const Cut& c) { return c.vel > 0; })));
+                l.cuts = {}; l.unshuffled.clear();
+            }
+            if (all) { any = any || f.numLayers() > 1; f.layers = {}; f.shown = 1; }
+        }
+        else
+        {
+            auto& k = p.corners[(size_t) page - 2];
+            for (auto& r : k.rows)
+            {
+                any = any || (r.sound.path.isNotEmpty() && (all || std::any_of (r.steps.begin(), r.steps.end(), [] (int v) { return v > 0; })));
+                r.steps = {};
+            }
+            if (all) { any = any || k.numRows() > 1; k.rows.fill (Accent (k.riser)); k.shown = 1; }
+        }
+        return any;
+    };
+    auto trial = proj;
+    if (! change (trial)) return false;
+    edit ([&] (Project& p) { change (p); });
+    return true;
+}
 
 bool SpliceDrumPadProcessor::shuffle (int layer)
 {
@@ -253,14 +328,31 @@ int SpliceDrumPadProcessor::phraseSteps (int slot) const { const auto n = (int) 
 int SpliceDrumPadProcessor::randomise (int slot, bool favouritesOnly, bool dryOnly)
 {
     std::vector<std::pair<int, SampleInfo>> picks;
-    const bool layers = slot == -2 || ofFill (slot);
-    for (int i = layers ? firstLayer : 0; i < (layers ? maxSlots : (int) proj.lanes.size()); ++i)
+    const int corner = slot <= -3 ? -3 - slot : isCorner (slot) ? cornerOf (slot) : -1;
+    if (corner >= 0)
+    {
+        for (int i = cornerSlot (corner, 0); i < cornerSlot (corner, 0) + maxRows; ++i)
+        {
+            const auto& l = proj.at (i);
+            if ((slot >= 0 && i != slot) || (slot < 0 && l.path.isEmpty())) continue;
+            std::vector<const SampleInfo*> pool;
+            for (auto& s : library.items())
+                if ((corner == 1 ? isRiser (s) : s.kind == l.kind && ! s.loop && ! isRiser (s)) && s.file.getFullPathName() != l.path && (! favouritesOnly || s.favourite) && (! dryOnly || corner == 1 || s.isDry())) pool.push_back (&s);
+            if (! pool.empty()) picks.push_back ({ i, *pool[(size_t) random.nextInt ((int) pool.size())] });
+        }
+        endGroup();
+        for (auto& x : picks) setLaneSample (x.first, x.second, false);
+        endGroup();
+        return (int) picks.size();
+    }
+    const bool layers = slot == -2 || isLayer (slot);
+    for (int i = layers ? firstLayer : 0; i < (layers ? firstCorner : (int) proj.lanes.size()); ++i)
     {
         const auto& l = proj.at (i);
         if ((slot >= 0 && i != slot) || l.lock || (slot == -2 && l.path.isEmpty())) continue;
         std::vector<const SampleInfo*> pool;
         for (auto& s : library.items())
-            if (s.kind == l.kind && (isEnd (i) ? isRiser (s.file.getFileName()) == proj.fill().ends[(size_t) (i - firstEnd)].lead : layers ? l.path.isEmpty() || cutByTempo (s) == l.loop : s.loop == l.loop) && s.file.getFullPathName() != l.path
+            if (s.kind == l.kind && (layers ? l.path.isEmpty() || cutByTempo (s) == l.loop : s.loop == l.loop) && s.file.getFullPathName() != l.path
                 && (! favouritesOnly || s.favourite) && (! dryOnly || s.loop || s.isDry())) pool.push_back (&s);
         if (! pool.empty()) picks.push_back ({ i, *pool[(size_t) random.nextInt ((int) pool.size())] });
     }
@@ -292,10 +384,11 @@ int SpliceDrumPadProcessor::loadPreset (const Presets& from, const juce::File& f
     return left;
 }
 
-int SpliceDrumPadProcessor::numMissing (bool inFill) const
+int SpliceDrumPadProcessor::numMissing (int page) const
 {
     int n = 0;
-    if (inFill) { for (int i = 0; i < maxLayers + maxEnds; ++i) n += isMissing (firstLayer + i) ? 1 : 0; return n; }
+    if (page >= 2) { for (int i = 0; i < maxRows; ++i) n += isMissing (cornerSlot (page - 2, i)) ? 1 : 0; return n; }
+    if (page == 1) { for (int i = 0; i < maxLayers; ++i) n += isMissing (firstLayer + i) ? 1 : 0; return n; }
     for (int i = 0; i < (int) proj.lanes.size(); ++i) n += isMissing (i) ? 1 : 0;
     return n;
 }
@@ -441,30 +534,30 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     running.clear();
 
     const auto& fill = s->project.fill();
-    Engine::Transport t { playing && (s->project.followHost || fill.on), ppq, bpm, s->project.followHost, fill.on };
-    t.gate = fill.byMidi && playing;
-    const bool free = freeRun && ! playing, around = free && freeFill;
-    t.drums = isNonRealtime() || ! (fillOnScreen || around);
+    const auto& corners = s->project.corners;
+    const bool free = freeRun && ! playing;
+    const int only = free ? freeOnly.load() : 0, page = isNonRealtime() ? 0 : only > 0 ? only : onScreen.load();     // 0: all of it sounds
+    Engine::Transport t { false, ppq, bpm, s->project.followHost, fill.on && page <= 1, page == 0 };
+    for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = corners[(size_t) c].plays() && (page == 0 || page == c + 2);
+    bool byFill = fill.on;
+    for (auto& c : corners) byFill = byFill || (c.plays() && c.withFill);
+    t.playing = playing && (s->project.followHost || fill.on || corners[0].plays() || corners[1].plays());
+    t.gate = fill.byMidi && playing && byFill;
     if (free)
     {
-        // only the fill: every bar or two, and it starts at once. With what comes after the bar line: a bar more. A long riser is heard from its start.
-        double beats = fill.length * 0.25;
-        bool after = false;
-        for (int i = 0; i < maxEnds; ++i)
-        {
-            const auto& e = fill.ends[(size_t) i];
-            if (e.sound.path.isEmpty() || ! s->audible (firstEnd + i)) continue;
-            if (e.lead) beats = juce::jmax (beats, juce::jmin (32.0, std::ceil (riseOf (*s, firstEnd + i).seconds * bpm / 60.0 - 0.001)));
-            else after = true;
-        }
-        const int bars = (int) std::ceil (beats / 4.0) + (after ? 1 : 0);
-        if (! wasFree || around != wasFill || (around && bars != freeBars)) freePpq = around ? bars * 4.0 - beats : 0.0;
-        freeBars = bars;
-        t = { true, freePpq, bpm, true, around || (fill.on && ! fill.byMidi), t.drums, around ? bars : 0 };
+        // one page alone goes round, and it starts at once. Cymbals: every two bars. Risers: from the start of the longest, then a bar of rest
+        const int before = only == 3 ? barsBefore (*s, bpm, 1) : 0, bars = only == 1 ? (fill.length + 15) / 16 : only == 2 ? 2 : before + 1;
+        if (! wasFree || only != wasOnly) freePpq = only == 1 ? bars * 4.0 - fill.length * 0.25 : only == 3 ? (bars - before) * 4.0 : 0.0;
+        t.playing = t.pattern = true;
+        t.ppq = freePpq;
+        t.fill = only == 1 || (only == 0 && page <= 1 && fill.on && ! fill.byMidi);
+        t.every = only == 1 ? bars : 0;
+        if (only >= 2) { t.corners = {}; t.corners[(size_t) only - 2] = true; t.cornerEvery = bars; }
+        else for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = t.corners[(size_t) c] && only == 0 && ! (corners[(size_t) c].withFill && fill.byMidi);
         freePpq += n * bpm / 60.0 / sr;
     }
     wasFree = free;
-    wasFill = around;
+    wasOnly = only;
     engine.process (buffer, n, *s, t, &midi);
     midi.clear();
     buffer.applyGain (juce::Decibels::decibelsToGain (s->project.master, -60.0f));
@@ -480,7 +573,7 @@ void SpliceDrumPadProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::ValueTree t;
     { const juce::ScopedLock sl (modelLock); t = proj.toTree(); }
-    t.setProperty ("viewFill", view.fill, nullptr);
+    t.setProperty ("viewTab", view.tab, nullptr);
     t.setProperty ("viewPage", view.page, nullptr);
     t.setProperty ("viewFillPage", view.fillPage, nullptr);
     if (auto xml = t.createXml()) copyXmlToBinary (*xml, dest);
@@ -493,7 +586,7 @@ void SpliceDrumPadProcessor::setStateInformation (const void* data, int size)
         const juce::ScopedLock sl (modelLock);
         const auto t = juce::ValueTree::fromXml (*xml);
         proj = Project::fromTree (t);
-        if (getActiveEditor() == nullptr) view = { t["viewFill"], juce::jlimit (0, 2, (int) t["viewPage"]), juce::jlimit (0, 2, (int) t["viewFillPage"]), 0, firstLayer };     // an open window stays as it is
+        if (getActiveEditor() == nullptr) view = { juce::jlimit (0, 3, (int) t.getProperty ("viewTab", (bool) t["viewFill"] ? 1 : 0)), juce::jlimit (0, 2, (int) t["viewPage"]), juce::jlimit (0, 2, (int) t["viewFillPage"]) };     // an open window stays as it is
         undoStack.clear();
         redoStack.clear();
         lastGroup.clear();
@@ -564,27 +657,49 @@ juce::StringArray SpliceDrumPadProcessor::exportLayers()
 {
     juce::StringArray out;
     const auto name = "Fill " + juce::String (proj.currentFill + 1) + " " + dated (lastBpm);
-    for (int i = 0; i < maxLayers + maxEnds; ++i)
+    for (int i = 0; i < maxLayers; ++i)
     {
         juce::AudioBuffer<float> b;
         if (! renderFill (*current, lastBpm, sr, i, b)) continue;
-        const auto f = exportFolder().getChildFile (name + (i < maxLayers ? " layer " + juce::String (i + 1) : " after " + juce::String (i - maxLayers + 1)) + ".wav");
+        const auto f = exportFolder().getChildFile (name + " layer " + juce::String (i + 1) + ".wav");
         if (writeWav (f, b, sr)) out.add (f.getFullPathName());
     }
     return out;
 }
 
-std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (bool onlyFill)
+juce::File SpliceDrumPadProcessor::exportCorner (int c)
+{
+    juce::AudioBuffer<float> b;
+    if (! renderCorner (*current, lastBpm, sr, c, -1, b)) return {};
+    const auto f = exportFolder().getChildFile ((c == 1 ? "Risers " : "Cymbals ") + dated (lastBpm) + ".wav");
+    return writeWav (f, b, sr) ? f : juce::File();
+}
+
+juce::StringArray SpliceDrumPadProcessor::exportRows (int c)
+{
+    juce::StringArray out;
+    const auto name = (c == 1 ? "Risers " : "Cymbals ") + dated (lastBpm);
+    for (int i = 0; i < maxRows; ++i)
+    {
+        juce::AudioBuffer<float> b;
+        if (! renderCorner (*current, lastBpm, sr, c, i, b)) continue;
+        const auto f = exportFolder().getChildFile (name + " layer " + juce::String (i + 1) + ".wav");
+        if (writeWav (f, b, sr)) out.add (f.getFullPathName());
+    }
+    return out;
+}
+
+std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (int page)
 {
     std::vector<ReaperTrackItems> out;
     const auto snap = current;
-    const auto clips = collectClips (*snap, lastBpm, onlyFill);
+    const auto clips = collectClips (*snap, lastBpm, page);
     for (int slot = 0; slot < maxSlots; ++slot)
     {
         const auto& smp = snap->samples[(size_t) slot];
         if (! snap->project.has (slot) || smp == nullptr) continue;
         const auto& l = snap->project.at (slot);
-        ReaperTrackItems t { isEnd (slot) ? juce::String ("Fill ") + kindName (l.kind) : isLayer (slot) ? "Fill " + juce::String (slot - firstLayer + 1) : juce::String (kindName (l.kind)),
+        ReaperTrackItems t { isCorner (slot) ? (cornerOf (slot) == 1 ? "Riser " : "Cymbal ") + juce::String (rowOf (slot) + 1) : isLayer (slot) ? "Fill " + juce::String (slot - firstLayer + 1) : juce::String (kindName (l.kind)),
                              juce::Decibels::decibelsToGain (l.volume + snap->project.master, -60.0f), l.pan, {} };
         const double fileSeconds = smp->audio.getNumSamples() / smp->rate;
         for (auto& c : clips)
@@ -595,7 +710,7 @@ std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (bool onlyFill
             {
                 const auto r = riseOf (*snap, slot);
                 i.rate = std::pow (2.0, l.pitch / 12.0);
-                i.offset = r.from / smp->rate;
+                i.offset = r.from / smp->rate + (l.reverse ? (r.seconds - c.seconds) * i.rate : 0.0);
                 i.fadeOut = juce::jmin (0.003, c.seconds * 0.5);
                 i.fadeIn = true;
                 t.items.push_back (i);

@@ -24,6 +24,7 @@ struct Classified { Kind kind; bool loop; };
 Classified classify (const juce::String& relativePath, double seconds);
 double tempoFromName (const juce::String& fileName);            // 0 = none
 int guessLoopSteps (const juce::String& fileName, double seconds);
+bool isRiser (const SampleInfo&);                             // by its name or that of its folder
 float measureTail (const juce::AudioBuffer<float>&, double sampleRate);
 
 class Library : public juce::ChangeBroadcaster, private juce::Thread, private juce::AsyncUpdater

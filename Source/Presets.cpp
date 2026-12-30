@@ -89,12 +89,12 @@ static int applyFill (Project& p, const Project& from)
     auto& f = p.fill();
     const auto before = f;
     f = from.fills[0];
-    if (f.numEnds() == 0) f.ends = before.ends;                 // a fill without cymbals leads to those that are there
     f.on = true;
     f.byMidi = before.byMidi;
     f.every = juce::jmax (before.every, (f.length + 15) / 16);
     for (auto& l : f.layers) l.sound.mute = l.sound.solo = l.sound.lock = false;
-    for (auto& e : f.ends) e.sound.mute = e.sound.solo = e.sound.lock = false;
+    for (int c = 0; c < numCorners; ++c)                        // (saved by v1.8.0, with cymbals in it)
+        if (auto& k = p.corners[(size_t) c]; k.empty() && ! from.corners[(size_t) c].empty()) k = from.corners[(size_t) c];
     return 0;
 }
 
@@ -102,7 +102,7 @@ int Presets::apply (Project& p, const Project& preset) const { return fills ? ap
 
 bool Presets::nothingToSave (const Project& p) const
 {
-    if (fills) return p.fill().firstPlaying (true) >= fillCells && p.fill().numEnds() == 0;
+    if (fills) return p.fill().firstPlaying (true) >= fillCells;
     for (size_t i = 0; i < p.lanes.size(); ++i) if (patterns ? hasSteps (p.pattern(), i) : p.lanes[i].path.isNotEmpty()) return false;
     return true;
 }
@@ -172,9 +172,6 @@ std::vector<Preset> Presets::list() const
                 ++layers;
             }
             e.info = juce::String (f.length == 4 ? "1 beat" : f.length == 8 ? "2 beats" : f.length == 16 ? "1 bar" : "2 bars") + ",  " + juce::String (layers) + (layers == 1 ? " layer" : " layers");
-            int ends = 0;
-            for (auto& x : f.ends) ends += x.sound.path.isNotEmpty() ? 1 : 0;
-            if (ends > 0) e.info << " + " << ends << " after";
             continue;
         }
         e.info = describe (p, patterns);

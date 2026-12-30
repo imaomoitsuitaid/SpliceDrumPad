@@ -35,31 +35,38 @@ public:
     int duplicateLayer (int layer);                             // sound, settings and cuts, right below
     int copyLayerTo (int layer, int otherFill);                 // the layer it went to
     int removeLayer (int layer);
-    void removeEnd (int i);                                     // a sound after the bar line
+    int addRow (int corner);                                    // the same for cymbals and risers: the row to select, -1 = no room
+    int duplicateRow (int corner, int row);
+    int removeRow (int corner, int row);
+    // A new layer or row with a random sound in it. page: 1 fill, 2 cymbals, 3 risers. The slot, -1 = no room, -2 = nothing to pick from
+    int addRandom (int page, bool favouritesOnly, bool dryOnly);
+    // What the Clear buttons do, the same on every page (0 drums, 1.. as above): only what is placed, or the sounds too. false: there was nothing
+    bool clear (int page, bool soundsToo);
     bool shuffle (int layer);                                   // the cuts of this layer in another order. false: nothing to move
     bool resetOrder (int layer);                                // as before shuffling, or as recorded. false: it is already
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
     // How loud each 16th of the loop is, without the fading tail of a sample that has no tempo, in whole beats
     std::vector<float> phraseLevels (int slot) const;
     int phraseSteps (int slot) const;
-    // Another sound of the same kind for one lane, or for all lanes that are not locked (-1), or all layers of the fill (-2). Returns how many changed.
+    // Another sound of the same kind for one lane, or for all lanes that are not locked (-1), or all layers of the fill (-2), all cymbals (-3), all risers (-4). Returns how many changed.
     int randomise (int slot, bool favouritesOnly, bool dryOnly);
 
     // One undo step. Returns how many lanes of the preset found no room, -1 if the file cannot be read.
     int loadPreset (const Presets&, const juce::File&);
-    int numMissing (bool inFill = false) const;                                     // lanes whose file could not be read
+    int numMissing (int page = 0) const;                                     // lanes whose file could not be read
 
     void previewFile (const juce::File&);
     void previewLane (int slot, int cell = -1);
     void stopAll();
-    // The plug-in's own Play button. onlyFill: the fill alone, over and over, instead of the pattern
-    void setFreeRun (bool b, bool onlyFill = false) { freeFill = onlyFill; freeRun = b; }
-    bool isPlayingFill() const { return freeRun && freeFill; }
-    // While the Fill page is on the screen, the drums are silent. Not when the DAW renders, and not once the window is closed.
-    void setFillOnScreen (bool b) { fillOnScreen = b; }
+    // The plug-in's own Play button. only: one page alone (1 fill, 2 cymbals, 3 risers), over and over, instead of the pattern
+    void setFreeRun (bool b, int only = 0) { freeOnly = only; freeRun = b; }
+    int playingOnly() const { return freeRun ? freeOnly.load() : 0; }
+    // While another page than the drums is on the screen, only that one sounds. Not when the DAW renders, and not once the window is closed.
+    void setPageOnScreen (int page) { onScreen = page; }
     bool isFreeRunning() const { return freeRun; }
     int playingStep() const { return shownStep; }               // -1 = not playing
     int playingCell() const { return shownCell; }               // of the fill
+    int playingCorner (int corner) const { return engine.shownCell[(size_t) corner]; }
     double currentBpm() const { return lastBpm; }
     void setTempo (double b) { if (b >= 30.0 && b <= 400.0) lastBpm = b; }   // stand-alone app: there is no DAW to follow
     bool hostIsPlaying() const { return hostPlaying; }
@@ -74,10 +81,12 @@ public:
     juce::File exportPhrase();                                  // the drums up to the bar line, with the fill
     juce::StringArray exportLayers();
     // For REAPER: one track per lane (or layer of the fill), one item per hit, straight from the sample files.
-    std::vector<ReaperTrackItems> exportItems (bool ofFill);
+    std::vector<ReaperTrackItems> exportItems (int page);
+    juce::File exportCorner (int corner);
+    juce::StringArray exportRows (int corner);
 
     // What the window showed last, for the next time it opens. Saved with the project, not part of undo.
-    struct View { bool fill = false; int page = 0, fillPage = 0, lane = 0, layer = firstLayer; } view;
+    struct View { int tab = 0, page = 0, fillPage = 0; std::array<int, 4> slot { { 0, firstLayer, cornerSlot (0, 0), cornerSlot (1, 0) } }; } view;
     ReaperHost reaper;
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &reaper; }
 
@@ -128,11 +137,12 @@ private:
     struct Command { enum { none, file, lane, stop } what = none; SamplePtr sample; int index = 0, cell = -1; };
     std::vector<Command> commands, running;
 
-    std::atomic<bool> freeRun { false }, freeFill { false }, fillOnScreen { false }, hostPlaying { false };
+    std::atomic<bool> freeRun { false }, hostPlaying { false };
+    std::atomic<int> freeOnly { 0 }, onScreen { 0 };
     std::atomic<int> shownStep { -1 }, shownCell { -1 };
     std::atomic<double> lastBpm { 176.0 };
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;
-    bool wasFree = false, wasFill = false;
-    int freeBars = 0;
+    bool wasFree = false;
+    int wasOnly = 0;
     juce::Random random;
 };

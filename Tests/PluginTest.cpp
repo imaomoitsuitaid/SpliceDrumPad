@@ -408,76 +408,134 @@ int main (int argc, char** argv)
             const auto none = notes ({});
             at (run (none, 34), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32 }, "switched off: every few bars again");
 
-            // ---- after the bar line: cymbals and FX ----
+            // ---- cymbals and risers ----
             const auto crash = put (root, "C/cymbals/c_crash_1.wav", hitSound (44100, 0.6, 0.02, 0, true), 44100);
             const auto riser = put (root, "C/fx/c_riser_1.wav", [&] { auto x = loopSound (44100, 176, 12, { 0, 8, 10 }); x.setSample (0, x.getNumSamples() - 1, 0.1f); return x; }(), 44100);     // clicks 12, 4 and 2 before its end
             lib.rescan();
             for (int i = 0; i < 200 && (lib.isScanning() || lib.find (riser.getFullPathName()) == nullptr); ++i) pump (20);
-            g.edit ([] (Project& q) { auto& x = q.fill(); x.layers[0].cuts = {}; x.layers[0].cuts[24] = { 100, 1, 0, false }; q.followHost = false; });
-            g.setLaneSample (firstEnd, info (crash));
-            check (! g.project().fill().ends[0].lead && g.project().fill().ends[0].beats[0] == 100 && ! g.project().at (firstEnd).loop, "a crash goes on the bar line");
-            at (run (none, 70), { 24, 32, 56, 64 }, "it comes right after every fill, not at the start of the song");
+            const int cy = cornerSlot (0, 0), ri = cornerSlot (1, 0);
+            const auto steps = [&] (int slot, std::vector<std::pair<int, int>> list) { g.edit ([&] (Project& q) { auto& x = q.corners[(size_t) cornerOf (slot)].rows[(size_t) rowOf (slot)].steps; x = {}; for (auto& y : list) x[(size_t) y.first] = (juce::uint8) y.second; }); };
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.layers[0].cuts = {}; x.layers[0].cuts[24] = { 100, 1, 0, false }; q.followHost = false; for (auto& k : q.corners) k.every = 2; });
+            g.setLaneSample (cy, info (crash));
+            check (g.project().corners[0].on && g.project().corners[0].rows[0].steps[0] == 100 && ! g.project().at (cy).loop, "a crash goes on the bar line and is switched on");
+            at (run (none, 70), { 0, 24, 32, 56, 64 }, "it comes every two bars");
+            g.edit ([] (Project& q) { q.corners[0].withFill = true; q.corners[0].every = 16; });
+            at (run (none, 70), { 24, 32, 56, 64 }, "right after the fill: not at the start of the song");
             at (play (g, sr, bpm, 8.0, 3 * st / sr), { 0 }, "also when playback starts there");
-            g.edit ([] (Project& q) { q.fill().ends[0].beats = { { 100, 0, 60, 127 } }; });
-            at (run (none, 60), { 24, 32, 40, 44, 56 }, "on other beats");
-            g.edit ([] (Project& q) { q.fill().ends[0].beats = { { 100, 0, 0, 0 } }; });
-            g.setLaneSample (firstEnd + 1, info (riser));
-            check (g.project().fill().ends[1].lead && std::abs (riseOf (*g.getSnapshot(), firstEnd + 1).seconds - 12 * 15.0 / 176) < 0.001, "a riser ends on the bar line by itself");
-            at (run (none, 40), { 20, 24, 28, 30, 32 }, "it begins so that it ends there");
+            steps (cy, { { 0, 100 }, { 7, 60 }, { 12, 127 } });
+            at (run (none, 60), { 24, 32, 39, 44, 56 }, "on other steps");
+            steps (cy, { { 0, 100 } });
+            g.setLaneSample (ri, info (riser));
+            g.edit ([] (Project& q) { q.corners[1].withFill = true; });
+            check (std::abs (riseOf (*g.getSnapshot(), ri).seconds - 12 * 15.0 / 176) < 0.001, "length of the riser");
+            at (run (none, 40), { 20, 24, 28, 30, 32 }, "it begins so that it ends on the bar line");
             at (play (g, sr, bpm, 26 * 0.25, 8 * st / sr), { 2, 4, 6 }, "playback from the middle of it");
-            g.edit ([] (Project& q) { q.at (firstEnd + 1).length = secondsToLength (5 * 15.0 / 176); });
+            steps (ri, { { 4, 100 } });
+            at (run (none, 44), { 24, 32, 34 }, "it can end on a later step");
+            steps (ri, { { 0, 100 } });
+            g.edit ([ri] (Project& q) { q.at (ri).length = secondsToLength (5 * 15.0 / 176); });
             at (run (none, 40), { 24, 28, 30, 32 }, "a shorter riser keeps its end");
-            g.edit ([] (Project& q) { q.at (firstEnd + 1).length = 1.0f; q.at (firstEnd + 1).solo = true; });
-            at (run (none, 40), { 20, 28, 30 }, "solo");
-            g.edit ([] (Project& q) { q.at (firstEnd + 1).solo = false; q.at (firstEnd + 1).mute = true; });
+            g.edit ([ri] (Project& q) { q.at (ri).length = 1.0f; q.at (ri).mute = true; });
             at (run (none, 40), { 24, 32 }, "mute");
-            g.edit ([] (Project& q) { q.at (firstEnd + 1).mute = false; q.at (firstLayer).solo = true; });
-            at (run (none, 40), { 24 }, "a layer alone");
-            g.edit ([] (Project& q) { q.at (firstLayer).solo = false; q.fill().every = 1; });
+            g.edit ([ri] (Project& q) { q.at (ri).mute = false; q.fill().on = false; });
+            at (run (none, 40), { 20, 28, 30, 32 }, "with the fill switched off they go on");
+            g.edit ([] (Project& q) { q.fill().on = true; q.fill().every = 1; });
             at (run (none, 40), { 4, 8, 12, 14, 16, 20, 24, 28, 30, 32, 36 }, "a fill in every bar");
+            g.edit ([] (Project& q) { q.corners[1].on = false; q.fill().every = 2; });
+            at (run (none, 40), { 24, 32 }, "risers off");
+            g.edit ([] (Project& q) { q.corners[1].on = true; });
             // by note
-            g.edit ([] (Project& q) { q.fill().every = 2; q.fill().byMidi = true; });
+            g.edit ([] (Project& q) { q.fill().byMidi = true; });
             at (run (none, 40), {}, "MIDI only: no note, no crash");
             at (run (notes ({ { 16, 32, 40 } }), 44), { 20, 24, 28, 30, 32 }, "MIDI only: riser and crash");
             at (run (notes ({ { 16.004, 31.8, 40 } }), 44), { 20, 24, 28, 30, 32 }, "MIDI only: a note a little short");
             at (run (notes ({ { 16, 27, 40 } }), 44), { 20, 24 }, "MIDI only: a note that ends before the bar line, no crash");
             at (run (notes ({ { 22, 32, 40 } }), 44), { 24, 28, 30, 32 }, "MIDI only: a note from the middle");
             at (run (notes ({ { 0, 32, 40 } }), 44), { 4, 8, 12, 14, 16, 20, 24, 28, 30, 32 }, "MIDI only: a long note, a crash at every bar line");
-            g.edit ([] (Project& q) { q.fill().byMidi = false; q.fill().ends[0].beats[2] = 100; q.fill().length = 8; });
+            steps (ri, { { 4, 100 } });
+            at (run (notes ({ { 16, 32, 40 } }), 44), { 24, 32, 34 }, "MIDI only: a riser that goes on over the end of the note");
+            steps (ri, { { 0, 100 } });
+            g.edit ([] (Project& q) { q.fill().byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });
+            // what is on the screen sounds alone
+            const std::vector<double> all2 { 0, 20, 24, 28, 30, 32 };
+            at (run (none, 40), all2, "Drums page: all of it");
+            for (auto& x : std::vector<std::pair<int, std::vector<double>>> { { 1, { 24 } }, { 2, { 0, 32 } }, { 3, { 20, 28, 30 } } })
+            {
+                g.setPageOnScreen (x.first);
+                at (run (none, 40), x.second, "page " + juce::String (x.first) + " alone");
+                g.setNonRealtime (true);
+                at (run (none, 40), all2, "but all of it when the DAW renders");
+                g.setNonRealtime (false);
+            }
+            g.setPageOnScreen (0);
             // files
             juce::AudioBuffer<float> whole;
-            renderFill (*g.getSnapshot(), bpm, sr, -1, whole);
-            at (whole, { 0, 4, 6, 8, 16 }, "WAV of the fill: goes on after the bar line");
-            check (whole.getNumSamples() > (int) (0.55 * sr + 16 * st), "until the crash has died away");
-            renderFill (*g.getSnapshot(), bpm, sr, maxLayers, whole);
-            at (whole, { 8, 16 }, "the crash alone");
-            renderFill (*g.getSnapshot(), bpm, sr, 0, whole);
-            check (whole.getNumSamples() == juce::roundToInt (8 * st), "a layer alone is as long as the fill");
+            steps (cy, { { 0, 100 }, { 8, 100 } });
+            check (renderCorner (*g.getSnapshot(), bpm, sr, 0, -1, whole), "WAV of the cymbals");
+            at (whole, { 0, 8 }, "from the bar line");
+            check (whole.getNumSamples() > (int) (0.55 * sr + 8 * st), "until the crash has died away");
+            check (renderCorner (*g.getSnapshot(), bpm, sr, 1, 0, whole) && whole.getNumSamples() == juce::roundToInt (16 * st), "WAV of the risers: whole bars up to the bar line");
+            at (whole, { 4, 12, 14 }, "with the riser at its end");
             {
-                const auto items = g.exportItems (true);
-                bool good = items.size() == 3 && items[1].name == "Fill Cymbal" && items[1].items.size() == 2 && items[2].name == "Fill FX" && items[2].items.size() == 1;
-                good = good && std::abs (items[1].items[0].qn - 2.0) < 1.0e-6 && std::abs (items[1].items[1].qn - 4.0) < 1.0e-6 && std::abs (items[2].items[0].qn + 1.0) < 0.001 && std::abs (items[2].items[0].qn + items[2].items[0].seconds * bpm / 60 - 2.0) < 1.0e-6;
-                check (good, "as items: the crash after the bar line, the riser before the fill if it is longer");
+                const auto items = g.exportItems (2), up = g.exportItems (3);
+                bool good = items.size() == 1 && items[0].name == "Cymbal 1" && items[0].items.size() == 2 && up.size() == 1 && up[0].name == "Riser 1" && up[0].items.size() == 1;
+                good = good && std::abs (items[0].items[0].qn) < 1.0e-6 && std::abs (items[0].items[1].qn - 2.0) < 1.0e-6 && std::abs (up[0].items[0].qn + 3.0) < 0.001 && std::abs (up[0].items[0].qn + up[0].items[0].seconds * bpm / 60) < 1.0e-6;
+                check (good && g.exportItems (1).size() == 1, "as items: cymbals from the drop on, risers up to it, fills without either");
             }
             // kept
-            const auto kept = Project::fromTree (g.project().toTree()).fill();
-            check (kept.numEnds() == 2 && kept.numLayers() == g.project().fill().numLayers() && kept.ends[0].beats == g.project().fill().ends[0].beats && kept.ends[1].lead && kept.ends[1].sound.path == riser.getFullPathName(), "saved with the project");
-            g.setLaneSample (firstEnd + 1, info (crash));
-            check (! g.project().fill().ends[1].lead && g.project().fill().ends[1].beats[0] == 100, "a crash instead of the riser: on the bar line");
-            g.setLaneSample (firstEnd, info (riser));
-            check (! g.project().fill().ends[0].lead && g.project().fill().ends[0].beats[2] == 100, "set by hand: it stays there");
-            // alone, over and over: from the start of the riser, with a bar for the crash
-            g.edit ([] (Project& q) { q.fill().ends[0] = Ending(); q.fill().ends[1] = Ending(); });
-            g.setLaneSample (firstEnd, info (crash)); g.setLaneSample (firstEnd + 1, info (riser));
-            g.setFreeRun (true, true);
-            juce::AudioBuffer<float> loopOut (2, 512), heard (2, (int) (60 * st)); heard.clear();
-            for (int i = 0; i + 512 <= heard.getNumSamples(); i += 512) { juce::MidiBuffer m; g.processBlock (loopOut, m); for (int c = 0; c < 2; ++c) heard.copyFrom (c, i, loopOut, c, 0, 512); }
-            g.setFreeRun (false);
-            at (heard, { 0, 4, 8, 10, 12, 32, 36, 40, 42, 44 }, "the Fill page plays it with what comes after");
-            g.removeEnd (0);
-            check (g.project().fill().numEnds() == 1 && g.project().fill().ends[0].lead, "removed: the next one moves up");
+            g.edit ([] (Project& q) { q.corners[1].withFill = true; q.corners[0].every = 8; });
+            const auto kept = Project::fromTree (g.project().toTree());
+            check (kept.corners[0].on && kept.corners[0].every == 8 && kept.corners[0].numRows() == 1 && kept.corners[0].rows[0].steps == g.project().corners[0].rows[0].steps && kept.corners[1].withFill && kept.corners[1].rows[0].sound.path == riser.getFullPathName(), "saved with the project");
+            {
+                // a project made by v1.8.0, with cymbals inside the fills
+                auto t = g.project().toTree();
+                for (int i = t.getNumChildren(); --i >= 0;) if (t.getChild (i).hasType ("Cymbals") || t.getChild (i).hasType ("Risers")) t.removeChild (i, nullptr);
+                const auto old = [] (const juce::File& f2, bool lead) { juce::ValueTree y ("End"); y.setProperty ("path", f2.getFullPathName(), nullptr); y.setProperty ("kind", lead ? "FX" : "Cymbal", nullptr); y.setProperty ("lead", lead, nullptr); y.setProperty ("beat1", 100, nullptr); y.setProperty ("beat3", 60, nullptr); return y; };
+                const int fills0 = t.indexOf (t.getChildWithName ("Fill"));
+                t.getChild (fills0).appendChild (old (crash, false), nullptr); t.getChild (fills0).appendChild (old (riser, true), nullptr);
+                t.getChild (fills0 + 1).appendChild (old (snare, false), nullptr);
+                const auto moved = Project::fromTree (t);
+                const auto& a2 = moved.corners[0]; const auto& b2 = moved.corners[1];
+                check (a2.on && a2.withFill && a2.numRows() == 2 && a2.rows[0].sound.path == crash.getFullPathName() && a2.rows[0].steps[0] == 100 && a2.rows[0].steps[8] == 60 && ! a2.rows[0].sound.mute && a2.rows[1].sound.mute
+                       && b2.on && b2.withFill && b2.numRows() == 1 && b2.rows[0].sound.path == riser.getFullPathName() && b2.rows[0].steps[0] == 100, "from v1.8.0: they move to the new pages");
+                check (moved.fill().numLayers() == g.project().fill().numLayers() && moved.fill().layers[0].cuts == g.project().fill().layers[0].cuts, "the fill itself stays");
+            }
+            // alone, over and over
+            const auto alone = [&] (int page, double cells2)
+            {
+                juce::AudioBuffer<float> part (2, 512), heard (2, (int) (cells2 * st)); heard.clear();
+                g.setFreeRun (true, page);
+                for (int i = 0; i + 512 <= heard.getNumSamples(); i += 512) { juce::MidiBuffer m; g.processBlock (part, m); for (int c = 0; c < 2; ++c) heard.copyFrom (c, i, part, c, 0, 512); }
+                g.setFreeRun (false);
+                juce::MidiBuffer m; g.processBlock (part, m); g.processBlock (part, m);
+                return heard;
+            };
+            at (alone (2, 45), { 0, 8, 32, 40 }, "Play on the Cymbals page");
+            at (alone (3, 60), { 4, 12, 14, 36, 44, 46 }, "Play on the Risers page");
+            at (alone (1, 28), { 8, 24 }, "Play on the Fill page: neither");
+            // rows, random ones, clear
+            check (g.duplicateRow (0, 0) == 1 && g.project().corners[0].rows[1].steps == g.project().corners[0].rows[0].steps && g.removeRow (0, 0) == 0 && g.project().corners[0].numRows() == 1, "rows can be copied and removed");
+            g.undo(); g.undo();
+            check (g.addRandom (3, false, false) == -2 && g.project().corners[1].numRows() == 1, "no other riser to pick: nothing is added");
+            g.edit ([ri] (Project& q) { q.at (ri).path.clear(); });
+            check (g.addRandom (3, false, true) == ri && g.project().at (ri).path == riser.getFullPathName(), "a random riser goes into the first row if that is empty");
+            g.undo(); check (g.project().at (ri).path.isEmpty(), "one undo step"); g.undo();
+            check (g.addRandom (2, true, false) == -2 && g.addRandom (1, false, false) == firstLayer + g.project().fill().numLayers() - 1 && g.project().at (firstLayer + g.project().fill().numLayers() - 1).kind == Kind::fill, "a random fill in a new layer");
             g.undo();
-            check (g.project().fill().numEnds() == 2, "undo");
+            g.edit ([] (Project& q) { q.pattern().steps[0][3] = { 100, 1 }; });
+            for (int page = 0; page < 4; ++page)
+            {
+                const auto before = g.project();
+                const int slot = page == 0 ? 0 : page == 1 ? firstLayer : page == 2 ? cy : ri;
+                const auto placed = [&] { const auto& q = g.project(); return page == 0 ? q.pattern().steps[0][3].vel > 0 : page == 1 ? q.fill().firstPlaying (true) < fillCells : q.corners[(size_t) page - 2].rows[0].steps[0] > 0; };
+                const bool first = g.clear (page, false) && ! placed() && g.project().at (slot).path == before.at (slot).path && ! g.clear (page, false);
+                g.undo();
+                const bool second = placed() && g.clear (page, true) && g.project().at (slot).path.isEmpty() && ! g.clear (page, true);
+                bool others = true;
+                for (int o : { 0, firstLayer, cy, ri }) if (o != slot) others = others && g.project().at (o).path == before.at (o).path;
+                g.undo();
+                check (first && second && others && g.project().at (slot).path == before.at (slot).path, "Clear steps, Clear all: page " + juce::String (page));
+            }
             check (isRiser ("KSHMR_Uplifter_02.wav") && isRiser ("fx_reverse_crash.wav") && isRiser ("Sweep_Up_1.wav") && ! isRiser ("crash_01.wav") && ! isRiser ("sweep_down.wav") && ! isRiser ("Impact_boom.wav"), "risers by name");
         }
         // ready-made cuts
@@ -851,10 +909,10 @@ int main (int argc, char** argv)
                 click (e->fill, e->fill.row (layer).withWidth (60).getCentre().toFloat());
                 for (auto& s2 : p.library.items()) if (s2.file.getFileName().containsIgnoreCase (name)) { const auto copy = s2; e->useSample (copy, e->selected); return; }
             };
-            check (e->fill.rows() == 1 && ! e->fill.addRow.getBounds().isEmpty(), "a new fill has one layer");
-            pick (0, "fill"); e->fill.addRow.onClick();
+            check (e->fill.rows() == 1 && e->fill.hasAddRow(), "a new fill has one layer");
+            pick (0, "fill"); e->fill.addLayer();
             check (e->fill.rows() == 2 && e->selected == firstLayer + 1, "+ Layer adds one and selects it");
-            pick (1, "snare"); e->fill.addRow.onClick(); pick (2, "loop");
+            pick (1, "snare"); e->fill.addLayer(); pick (2, "loop");
             check (! p.project().fill().layers[0].sound.path.isEmpty() && ! p.project().fill().layers[1].sound.path.isEmpty() && p.project().lanes[1].path == lanePath, "sounds go to the layers, not to the lanes");
             p.chop (0, SpliceDrumPadProcessor::Chop::random);
             p.chop (2, SpliceDrumPadProcessor::Chop::stutter);
@@ -1266,7 +1324,7 @@ int main (int argc, char** argv)
                 const auto fillOnly = play (q, sr, 120, 0, 4);
                 check (fillOnly.getMagnitude (0, (int) (2.9 * sr)) == 0.0f && fillOnly.getMagnitude ((int) (2.99 * sr), (int) (0.1 * sr)) > 0.05f, "the fill plays, in its place");
                 // the Play button: the fill at once, then every bar
-                q.setFreeRun (true, true);
+                q.setFreeRun (true, 1);
                 juce::AudioBuffer<float> run (2, (int) (5 * sr)); juce::MidiBuffer none3;
                 for (int i = 0; i < run.getNumSamples(); i += 480) { juce::AudioBuffer<float> part (run.getArrayOfWritePointers(), 2, i, 480); q.processBlock (part, none3); }
                 bool exact = true;
@@ -1282,7 +1340,7 @@ int main (int argc, char** argv)
                 v->showFill (true);
                 q.edit ([] (Project& x) { x.fills[1] = x.fills[0]; });
                 const auto b = q.project();
-                v->fill.clearAll.onClick();
+                v->clearAll.onClick();
                 check (q.project().fill().empty() && q.project().fill().layers[0].cuts[24].vel == 0 && ! q.project().fills[1].empty() && q.project().lanes[0].path == b.lanes[0].path && q.project().pattern().steps == b.pattern().steps, "Clear fill: only this fill");
                 q.undo();
                 check (q.project().fill().layers[0].sound.path == b.fill().layers[0].sound.path && q.project().fill().layers[0].cuts == b.fill().layers[0].cuts, "undo brings it back");
@@ -1309,7 +1367,7 @@ int main (int argc, char** argv)
                 p.setLaneSample (firstLayer, ph);
                 p.chop (0, SpliceDrumPadProcessor::Chop::random);
                 p.edit ([] (Project& q) { auto& s = q.fill().layers[0].sound; s.pan = 0.5f; s.volume = -3.0f; });
-                e->fill.addRow.onClick(); p.setLaneSample (firstLayer + 1, sn);
+                e->fill.addLayer(); p.setLaneSample (firstLayer + 1, sn);
                 const auto a = fillNow();
                 e->selectLane (firstLayer); e->fill.copyRow.onClick();
                 auto b = fillNow();
@@ -1324,12 +1382,12 @@ int main (int argc, char** argv)
                 b = fillNow();
                 check (b.numLayers() == 1 && b.layers[0].sound.path == a.layers[1].sound.path && b.layers[1].sound.path.isEmpty() && e->selected == firstLayer, "Remove: the ones below move up");
                 p.undo();
-                while (e->fill.addRow.isEnabled() && e->fill.rows() < maxLayers) e->fill.addRow.onClick();
+                while (e->fill.hasAddRow() && e->fill.rows() < maxLayers) e->fill.addLayer();
                 pump (50);
-                check (fillNow().numLayers() == maxLayers && ! e->fill.addRow.isEnabled() && ! e->fill.copyRow.isEnabled() && p.addLayer() == -1 && p.duplicateLayer (0) == -1, "full at " + juce::String (maxLayers));
+                check (fillNow().numLayers() == maxLayers && ! e->fill.hasAddRow() && ! e->fill.copyRow.isEnabled() && p.addLayer() == -1 && p.duplicateLayer (0) == -1, "full at " + juce::String (maxLayers));
                 p.setLaneSample (firstLayer + maxLayers - 1, sn); pump (50);
                 ed->setSize (1040, 620); pump (50);
-                bool fits = e->fill.row (maxLayers - 1).getBottom() <= e->fill.addRow.getY();
+                bool fits = e->fill.row (maxLayers - 1).getBottom() <= e->fill.copyRow.getY();
                 for (int l = 0; l < maxLayers; ++l) { const auto s2 = e->fill.find (e->fill.icon (l, V::mute).getCentre()); fits = fits && s2.layer == l && s2.zone == V::mute; }
                 check (fits, "all of them fit in the smallest window");
                 shoot (juce::String (argv[2]).replace (".png", "-layers8.png"));
@@ -1357,57 +1415,55 @@ int main (int argc, char** argv)
                 p.edit ([] (Project& q) { q.fills = {}; });
             }
             {
-                // ---- the corner after the bar line ----
-                using V = SpliceDrumPadEditor::FillView; using Z = V::EndZone;
-                auto& v = e->fill;
-                p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 0; });
-                e->showFill (true);
-                p.setLaneSample (firstLayer, ph); p.chop (0, SpliceDrumPadProcessor::Chop::random);
+                // ---- the pages for cymbals and risers ----
+                p.edit ([] (Project& q) { q.fills = {}; q.currentFill = 0; q.corners = Project().corners; });
                 const auto now = juce::Time::getCurrentTime();
-                auto ev = [&] (juce::Point<float> to, juce::Point<float> from, bool moved, int mods = juce::ModifierKeys::leftButtonModifier) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), to, mods, 1.0f, 0, 0, 0, 0, &v, &v, now, from, now, 1, moved); };
-                auto click = [&] (juce::Point<float> x, int mods = juce::ModifierKeys::leftButtonModifier) { v.mouseDown (ev (x, x, false, mods)); v.mouseUp (ev (x, x, false, mods)); };
-                const auto end = [&] (int i) { return p.project().fill().ends[(size_t) i]; };
-                check (v.endRows() == 1, "one free place at first");
-                click (v.endRow (0).getCentre().toFloat());
-                check (e->selected == firstEnd && e->browser.kind == (int) Kind::cymbal && ! v.random.isEnabled() && ! v.removeRow.isEnabled(), "clicked: the list shows cymbals");
-                e->useSample (sn, e->selected); pump (50);
-                check (end (0).sound.path == sn.file.getFullPathName() && v.endRows() == 2 && v.removeRow.isEnabled() && ! e->detail.asLoop.isVisible(), "a sound goes in, another place opens");
-                const auto b3 = v.endCell (0, 2).getCentre();
-                check (v.findEnd (b3.toInt()).beat == 2 && v.find (b3.toInt()).layer < 0, "beats are found");
-                click (b3); check (end (0).beats[2] == 100 && end (0).beats[0] == 100, "click: on");
-                v.mouseDown (ev (b3, b3, false)); v.mouseDrag (ev (b3.translated (0, 30), b3, true)); v.mouseUp (ev (b3.translated (0, 30), b3, true));
-                check (end (0).beats[2] == 70, "drag down: softer");
-                p.undo(); check (end (0).beats[2] == 100, "one undo step");
-                click (b3); check (end (0).beats[2] == 0, "click again: off");
-                click (v.endCell (0, -1).getCentre()); check (end (0).lead, "ends on the bar line");
-                click (v.endCell (0, 1).getCentre()); check (! end (0).lead && end (0).beats[1] == 100 && end (0).beats[0] == 0, "a beat again");
-                click (v.endCell (0, 0).getCentre());
-                click (v.endIcon (0, Z::mute).getCentre().toFloat()); check (end (0).sound.mute, "mute"); p.undo();
-                juce::Component from;
-                juce::DragAndDropTarget::SourceDetails d ("sample:" + ph.file.getFullPathName(), &from, v.endsArea().getBottomLeft().translated (20, -3));
-                v.itemDropped (d);
-                check (end (1).sound.path == ph.file.getFullPathName() && ! end (1).sound.loop && e->selected == firstEnd + 1, "dropped in the corner: the next place");
-                click (v.endCell (1, -1).getCentre());
-                shoot (juce::String (argv[2]).replace (".png", "-ends.png"));
-                ed->setSize (1040, 620); pump (50);
-                e->useSample (sn, firstEnd + 2); e->useSample (sn, firstEnd + 3);
-                check (v.endRows() == maxEnds && v.endRow (maxEnds - 1).getBottom() <= v.clearAll.getY(), "four fit in the smallest window");
-                shoot (juce::String (argv[2]).replace (".png", "-ends4.png"));
-                ed->setSize (1220, 720); pump (50);
-                e->selectLane (firstEnd + 3); v.removeRow.onClick();
-                check (p.project().fill().numEnds() == 3 && e->selected == firstEnd + 3, "Remove takes the selected one");
-                p.edit ([] (Project& q) { q.fill().removeEnd (2); });
-                // in a preset; one without them leaves those that are there
-                p.fillPresets.folder = work.getChildFile ("fill presets 2"); p.fillPresets.folder.deleteRecursively();
-                const auto with = p.fillPresets.add ("With", p.project());
-                auto bare = p.project(); bare.fill().ends = noEnds();
-                const auto without = p.fillPresets.add ("Without", bare);
-                p.edit ([] (Project& q) { q.fill().ends = noEnds(); q.fill().ends[0].sound.path = "y"; });
-                p.loadPreset (p.fillPresets, without); check (end (0).sound.path == "y", "a preset without: the cymbals stay");
-                p.loadPreset (p.fillPresets, with); check (p.project().fill().numEnds() == 2 && end (1).lead, "a preset with: its own");
-                v.clearAll.onClick();
-                check (p.project().fill().empty() && v.endRows() == 1, "Clear fill clears it too");
-                p.edit ([] (Project& q) { q.fills = {}; });
+                const auto clearAt = e->clearAll.getBounds();
+                for (int page : { 2, 3 })
+                {
+                    auto& v = page == 2 ? e->cymbals : e->risers;
+                    using V = SpliceDrumPadEditor::CornerView;
+                    (page == 2 ? e->cymbalsTab : e->risersTab).onClick(); pump (50);
+                    check (v.isVisible() && ! e->grid.isVisible() && ! e->fill.isVisible() && e->selected == cornerSlot (page - 2, 0) && v.rows() == 1 && e->clearAll.isVisible() && e->clearSteps.isVisible() && e->clearAll.getBounds() == clearAt && ! e->patternsTab.isVisible(), "page " + juce::String (page) + " opens, Clear is where it was");
+                    check (e->browser.kind == (int) (page == 2 ? Kind::cymbal : Kind::fx) && e->browser.risers.isVisible() == (page == 3), "the list shows what belongs there");
+                    auto ev = [&] (juce::Point<float> to, juce::Point<float> from, bool moved, int mods) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), to, mods, 1.0f, 0, 0, 0, 0, &v, &v, now, from, now, 1, moved); };
+                    auto drag = [&] (juce::Point<float> a, juce::Point<float> b, int mods = juce::ModifierKeys::leftButtonModifier) { v.mouseDown (ev (a, a, false, mods)); if (a != b) v.mouseDrag (ev (b, a, true, mods)); v.mouseUp (ev (b, a, a != b, mods)); };
+                    const auto x = [&] (int c) { return v.cell (0, c).getCentre(); };
+                    const auto now2 = [&] (int c) { return (int) v.data().rows[0].steps[(size_t) c]; };
+                    e->useSample (sn, e->selected); pump (50);
+                    check (v.data().rows[0].sound.path == sn.file.getFullPathName() && v.data().on && ! e->detail.asLoop.isVisible(), "a sound goes in");
+                    drag (x (4), x (4)); check (now2 (4) == 100 && now2 (0) == 100, "click: on");
+                    drag (x (4), x (4).translated (0, 30)); check (now2 (4) == 70, "drag down: softer");
+                    drag (x (4), x (6)); check (now2 (4) == 0 && now2 (6) == 70, "drag to the side: moves");
+                    p.undo(); check (now2 (4) == 70, "one undo step");
+                    drag (x (4), x (4)); check (now2 (4) == 0, "click again: off");
+                    drag (x (8), x (11)); check (now2 (8) == 100 && now2 (9) == 100 && now2 (11) == 100, "paint");
+                    drag (x (12), x (9), juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier); check (now2 (8) == 100 && now2 (9) == 0 && now2 (11) == 0, "Ctrl + drag: off");
+                    drag (v.row (1).getCentre().toFloat(), v.row (1).getCentre().toFloat()); pump (50);
+                    check (v.rows() == 2 && e->selected == v.slot (1), "Add layer");
+                    juce::Component from;
+                    v.itemDropped ({ "sample:" + ph.file.getFullPathName(), &from, v.row (2).getCentre() });
+                    check (v.rows() == 3 && e->selected == v.slot (2) && p.project().at (v.slot (2)).path == ph.file.getFullPathName(), "a sound dropped on Add layer");
+                    pump (50);
+                    shoot (juce::String (argv[2]).replace (".png", page == 2 ? "-cymbals.png" : "-risers.png"));
+                    while (v.hasAddRow()) v.addRow();
+                    ed->setSize (1040, 620); pump (50);
+                    check (v.row (maxRows - 1).getBottom() <= v.copyRow.getY() && v.find (v.icon (maxRows - 1, V::mute).getCentre()).zone == V::mute, "all fit in the smallest window");
+                    shoot (juce::String (argv[2]).replace (".png", page == 2 ? "-cymbals8.png" : "-risers8.png"));
+                    ed->setSize (1220, 720); pump (50);
+                    e->clearSteps.onClick(); check (now2 (0) == 0 && ! v.data().empty(), "Clear steps");
+                    e->clearAll.onClick(); check (v.data().empty() && v.rows() == 1 && e->selected == v.slot (0), "Clear all");
+                }
+                e->fillTab.onClick(); pump (50);
+                e->fill.addRandom();
+                check (e->fill.rows() == 1 && p.project().at (firstLayer).path.isNotEmpty(), "the dice of Add layer: the empty first layer is used");
+                e->fill.addRandom();
+                check (e->fill.rows() == 2 && p.project().at (firstLayer + 1).kind == Kind::fill && p.project().at (firstLayer + 1).path.isNotEmpty() && e->selected == firstLayer + 1, "the dice of Add layer brings a random fill");
+                pump (50);
+                shoot (juce::String (argv[2]).replace (".png", "-addlayer.png"));
+                check (e->fill.find (e->fill.icon (2, SpliceDrumPadEditor::FillView::addDice).getCentre()).zone == SpliceDrumPadEditor::FillView::addDice && e->fill.find (e->fill.row (2).getCentre()).zone == SpliceDrumPadEditor::FillView::add, "it is found under the mouse");
+                e->showTab (0);
+                p.edit ([] (Project& q) { q.fills = {}; q.corners = Project().corners; });
             }
             // ---- fill presets ----
             p.fillPresets.folder = work.getChildFile ("fill presets");

@@ -45,7 +45,7 @@ struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrig
 void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
 void collectCuts (const Project&, int cell, std::vector<Hit>&);  // the same for one cell of the fill, ppq from the start of the cell
 
-// A sound that ends on the bar line: the part of the file that plays (samples), and how long that takes. A shortened one keeps its end.
+// A riser: the part of the file that plays (samples), and how long that takes. A shortened one keeps its end.
 struct Rise { double from = 0.0, to = 0.0, seconds = 0.0; };
 Rise riseOf (const Snapshot&, int slot);
 double shotSeconds (const Snapshot&, int slot);
@@ -59,13 +59,16 @@ public:
     struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false;
                        bool drums = true;                       // false: neither the pattern nor MIDI sounds, only the fill
                        int every = 0;                           // bars from fill to fill, 0 = as set in the fill
-                       bool gate = false; };                    // the fill sounds only while a MIDI note is held; notes play no drums then
+                       bool gate = false;                       // the fill sounds only while a MIDI note is held; notes play no drums then
+                       std::array<bool, numCorners> corners {}; // cymbals, risers
+                       int cornerEvery = 0; };                  // bars, 0 = as set there
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
     void previewLane (const Snapshot&, int slot, int cell = -1); // audio thread; cell: only this part of a fill
     void fadeAll();
     std::atomic<int> gateCell { -1 };                           // gate: the cell at the end of the last block, -1 = no note
+    std::array<std::atomic<int>, numCorners> shownCell { { { -1 }, { -1 } } };     // of the cymbals and risers, -1 = not in that bar
     std::array<std::atomic<int>, maxSlots> hitCounter {};       // for the lights in the editor
 
 private:
@@ -85,7 +88,7 @@ private:
     };
     void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false);
     void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false);
-    void playRise (const Snapshot&, int slot, double skip);
+    void playRise (const Snapshot&, int slot, float vel, double skip);
     void releaseLane (int lane, int offset);
     Voice& freeVoice();
     void render (juce::AudioBuffer<float>&, int from, int to);
@@ -108,10 +111,12 @@ private:
 };
 
 bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane, juce::AudioBuffer<float>& out);
-bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers, maxLayers + n = the n-th sound after the bar line. With those it goes on until they have died away
+bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers
+bool renderCorner (const Snapshot&, double bpm, double sampleRate, int corner, int onlyRow, juce::AudioBuffer<float>& out);     // begins barsBefore() before the bar line, goes on until the cymbals have died away
+int barsBefore (const Snapshot&, double bpm, int corner);       // whole bars that the risers need
 bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBuffer<float>& out);                // the pattern up to and including the fill
 // Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
 struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
-std::vector<Clip> collectClips (const Snapshot&, double bpm, bool ofFill);
+std::vector<Clip> collectClips (const Snapshot&, double bpm, int page);   // 0 pattern, 1 fill, 2 cymbals, 3 risers
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

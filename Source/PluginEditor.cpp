@@ -1046,6 +1046,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
 {
     const auto spot = find (e.getPosition());
     paintLayer = moveLayer = -1;
+    erasing = false;
     if (spot.layer < 0) return;
     const int slot = firstLayer + spot.layer;
     const auto i = (size_t) spot.layer;
@@ -1054,14 +1055,24 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
     {
         const bool filled = l.cuts[(size_t) spot.cell].vel > 0, menu = e.mods.isPopupMenu();
         pickOff = pickOne = false;
-        if (! menu && (e.mods.isCtrlDown() || e.mods.isShiftDown()))
+        if (! menu && e.mods.isCtrlDown() && ! e.mods.isShiftDown())
+        {
+            erasing = true;
+            erasedTo = e.getPosition();
+            ed.proc.endGroup();
+            if (! isLayer (ed.selected)) ed.selectLane (slot);
+            setMouseCursor (juce::MouseCursor::CrosshairCursor);
+            eraseCuts (erasedTo);
+            return;
+        }
+        if (! menu && (e.mods.isAltDown() || e.mods.isShiftDown()))
         {
             const bool range = e.mods.isShiftDown();
             if (! range && ! filled) return;
             if (range)
             {
                 if (anchorLayer < 0) { anchorLayer = current >= 0 ? layer() : spot.layer; anchorCell = current >= 0 ? current : spot.cell; }
-                if (! e.mods.isCtrlDown()) picked = {};
+                if (! e.mods.isAltDown()) picked = {};
                 const auto& f = ed.proc.project().fill();
                 for (int k = juce::jmin (anchorLayer, spot.layer); k <= juce::jmax (anchorLayer, spot.layer); ++k)
                     for (int c = juce::jmin (anchorCell, spot.cell); c <= juce::jmax (anchorCell, spot.cell); ++c)
@@ -1078,7 +1089,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
             ed.selectLane (slot);
             if (filled) startMove (spot);
             int n = 0; for (auto m : picked) n += juce::BigInteger ((juce::int64) m).countNumberOfSetBits();
-            ed.message (juce::String (n) + (n == 1 ? " cut" : " cuts") + " selected.  Drag: move.  Delete: silent.  Mouse wheel: strength.  Right-click: more");
+            ed.message (juce::String (n) + (n == 1 ? " cut" : " cuts") + " selected.  Drag: move, up or down: strength.  Delete: silent.  Right-click: more");
             ed.detail.repaint();
             repaint();
             return;
@@ -1134,6 +1145,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
 
 void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (erasing) { eraseCuts (e.getPosition()); return; }
     if (moveLayer >= 0) { moveCuts (e); return; }
     if (paintLayer < 0) return;
     const auto spot = find ({ e.x, row (paintLayer).getCentreY() });
@@ -1163,21 +1175,63 @@ void SpliceDrumPadEditor::FillView::startMove (Spot spot)
 {
     ed.proc.endGroup();
     moveLayer = spot.layer; moveFrom = spot.cell; movedBy = 0; moveCopy = hasMoved = false;
+    way = Way::open;
     moving = targets();
     pickedBefore = picked;
     for (int l = 0; l < maxLayers; ++l) beforeMove[(size_t) l] = ed.proc.project().fill().layers[(size_t) l].cuts;
 }
 
 // Every step starts from the cuts as they were, so what the dragged ones pass over comes back
+void SpliceDrumPadEditor::FillView::eraseCuts (juce::Point<int> to)
+{
+    // the mouse can jump over several cells between two events
+    Cells passed {};
+    const auto& f = ed.proc.project().fill();
+    const int n = juce::jmax (1, (int) erasedTo.getDistanceFrom (to) / 3);
+    for (int i = 0; i <= n; ++i)
+    {
+        const auto s = find (erasedTo + (to - erasedTo) * i / n);
+        if (s.zone == cells && f.layers[(size_t) s.layer].cuts[(size_t) s.cell].vel > 0) put (passed, s.layer, s.cell);
+    }
+    erasedTo = to;
+    if (passed == Cells {}) return;
+    ed.proc.edit ([&] (Project& p) { for (int l = 0; l < maxLayers; ++l) for (int c = 0; c < fillCells; ++c) if (has (passed, l, c)) p.fill().layers[(size_t) l].cuts[(size_t) c] = {}; }, "cuterase");
+    ed.message ("Ctrl: silent wherever you click or drag.  Undo brings it back.");
+    for (int l = 0; l < maxLayers; ++l) picked[(size_t) l] &= ~passed[(size_t) l];
+    ed.detail.repaint();
+    repaint();
+}
+
+void SpliceDrumPadEditor::FillView::setStrength (int by)
+{
+    hasMoved = true;
+    ed.proc.edit ([&] (Project& p)
+    {
+        for (int l = 0; l < maxLayers; ++l) for (int c = 0; c < fillCells; ++c)
+            if (has (moving, l, c)) p.fill().layers[(size_t) l].cuts[(size_t) c].vel = (juce::uint8) juce::jlimit (1, 127, beforeMove[(size_t) l][(size_t) c].vel + by);
+    }, "cutstrength");
+    ed.message ("Strength " + juce::String (juce::jlimit (1, 127, beforeMove[(size_t) moveLayer][(size_t) moveFrom].vel + by)));
+    ed.detail.repaint();
+    repaint();
+}
+
 void SpliceDrumPadEditor::FillView::moveCuts (const juce::MouseEvent& e)
 {
+    if (way == Way::open)
+    {
+        const int dx = std::abs (e.getDistanceFromDragStartX()), dy = std::abs (e.getDistanceFromDragStartY());
+        if (juce::jmax (dx, dy) < 5) return;
+        way = dy > dx ? Way::upDown : Way::sideways;
+        if (way == Way::upDown) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
+    if (way == Way::upDown) { setStrength (-e.getDistanceFromDragStartY()); return; }
     const int first = ed.proc.project().fill().firstCell();
     int lowest = fillCells, highest = -1;
     for (int l = 0; l < maxLayers; ++l) for (int c = first; c < fillCells; ++c) if (has (moving, l, c)) { lowest = juce::jmin (lowest, c); highest = juce::jmax (highest, c); }
     if (highest < 0) return;
     const int to = find ({ juce::jmax (e.x, headWidth), row (moveLayer).getCentreY() }).cell;
     const int by = juce::jlimit (first - lowest, fillCells - 1 - highest, to - moveFrom);       // all of them stay in the fill
-    const bool copy = e.mods.isCtrlDown();
+    const bool copy = e.mods.isAltDown();
     if (by == movedBy && (by == 0 || copy == moveCopy)) return;
     movedBy = by; moveCopy = copy; hasMoved = true;
     ed.proc.edit ([&] (Project& p)
@@ -1197,14 +1251,15 @@ void SpliceDrumPadEditor::FillView::moveCuts (const juce::MouseEvent& e)
     picked = {};
     for (int l = 0; l < maxLayers; ++l) for (int c = first; c < fillCells; ++c) if (has (pickedBefore, l, c) && has (moving, l, c)) put (picked, l, c + by);
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-    ed.message (copy ? "Copying" : "Moving.  Ctrl: a copy");
+    ed.message (copy ? "Copying" : "Moving.  Alt: a copy");
     ed.detail.repaint();
     repaint();
 }
 
 void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&)
 {
-    if (moveLayer >= 0 && ! hasMoved)
+    if (erasing) {}
+    else if (moveLayer >= 0 && ! hasMoved)
     {
         if (pickOne) picked = {};
         if (pickOff)
@@ -1213,8 +1268,8 @@ void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&)
             if (! several()) current = -1;
         }
     }
-    else if (moveLayer >= 0 && movedBy != 0 && ! ed.isPlaying()) ed.proc.previewLane (firstLayer + moveLayer, current);
-    pickOff = pickOne = false;
+    else if (moveLayer >= 0 && (movedBy != 0 || way == Way::upDown) && ! ed.isPlaying()) ed.proc.previewLane (firstLayer + moveLayer, current);
+    pickOff = pickOne = erasing = false;
     paintLayer = moveLayer = -1;
     setMouseCursor (juce::MouseCursor::NormalCursor);
     ed.proc.endGroup();
@@ -1222,7 +1277,7 @@ void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&)
     repaint();
 }
 
-void SpliceDrumPadEditor::FillView::mouseDoubleClick (const juce::MouseEvent& e) { if (find (e.getPosition()).zone == cells && ! e.mods.isCtrlDown() && ! e.mods.isShiftDown()) silence(); }
+void SpliceDrumPadEditor::FillView::mouseDoubleClick (const juce::MouseEvent& e) { if (find (e.getPosition()).zone == cells && ! e.mods.isCtrlDown() && ! e.mods.isAltDown() && ! e.mods.isShiftDown()) silence(); }
 
 void SpliceDrumPadEditor::FillView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
@@ -1254,8 +1309,8 @@ juce::String SpliceDrumPadEditor::FillView::getTooltip()
         case mute:  return "Mute";
         case solo:  return "Solo";
         case cells: return ed.proc.project().fill().layers[(size_t) spot.layer].sound.loop
-                             ? "Drag to the side: move it (Ctrl: a copy).  Ctrl or Shift + click: select several.  Click: select, then click the waveform below to choose the part that plays here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards"
-                             : "Click: play here.  Drag to the side: move it (Ctrl: a copy).  Ctrl or Shift + click: select several.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards";
+                             ? "Drag to the side: move it (Alt: a copy).  Drag up or down: strength.  Ctrl + click or drag: silent.  Alt or Shift + click: select several.  Click: select, then click the waveform below to choose the part that plays here.  Double-click: silent.  Right-click: repeats, backwards"
+                             : "Click: play here.  Drag to the side: move it (Alt: a copy).  Drag up or down: strength.  Ctrl + click or drag: silent.  Alt or Shift + click: select several.  Double-click: silent.  Right-click: repeats, backwards";
         case none:  break;
     }
     return {};

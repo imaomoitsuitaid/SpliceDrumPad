@@ -321,8 +321,9 @@ void Engine::previewLane (const Snapshot& s, int lane, int cell)
     if (isLayer (lane) && cell >= 0)
     {
         const auto& c = s.project.fill().layers[(size_t) (lane - firstLayer)].cuts[(size_t) cell];
-        if (s.project.at (lane).loop) playSlice (s, lane, c.part, 1.0f, 1.0, perStep, 0, true, c.back);
-        else playShot (s, lane, 1.0f, 0, c.back);
+        const float vel = c.vel > 0 ? (float) c.vel / 127.0f : 1.0f;                   // as loud as in the fill
+        if (s.project.at (lane).loop) playSlice (s, lane, c.part, vel, 1.0, perStep, 0, true, c.back);
+        else playShot (s, lane, vel, 0, c.back);
         return;
     }
     if (s.project.at (lane).loop)

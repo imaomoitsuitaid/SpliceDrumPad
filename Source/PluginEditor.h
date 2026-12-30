@@ -195,8 +195,14 @@ public:
         bool moveCopy = false, hasMoved = false, pickOff = false, pickOne = false;       // pickOff, pickOne: what the click does if it does not become a drag
         Cells moving {}, pickedBefore {};
         std::array<std::array<Cut, fillCells>, maxLayers> beforeMove {};
+        // Ctrl + click or drag: every cell the mouse passes falls silent
+        bool erasing = false;
+        juce::Point<int> erasedTo;
+        void eraseCuts (juce::Point<int>);
         void startMove (Spot);
+        enum class Way { open, sideways, upDown } way = Way::open;     // decided by the first few pixels: move, or strength
         void moveCuts (const juce::MouseEvent&);
+        void setStrength (int by);
         std::array<float, maxLayers> light {};
         std::array<int, maxLayers> seen {};
         struct Peaks { LoopPtr of; std::vector<float> values; };

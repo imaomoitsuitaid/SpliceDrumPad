@@ -144,5 +144,14 @@ try:
     cells = [(round(level("fill.wav", 3 + i * .125 + .005, 3 + i * .125 + .035), 3), round(level("fill.wav", 3 + i * .125 + .09, 3 + i * .125 + .12), 3)) for i in range(3)]
     print("      ", cells)
     check(all(a > .1 and a > 3 * b for a, b in cells[:2]) and cells[2][1] > .1 and cells[2][1] > 3 * cells[2][0], "the third cut of the fill plays backwards")
+    # "Only on MIDI", one note from 2.3 s to 4.3 s
+    def loud(name, length, offset=0): return [round(offset + i * .02, 2) for i in range(int(length / .02)) if level(name, i * .02, i * .02 + .02) > .02]
+    a, b, c = loud("note.wav", 6), loud("note-middle.wav", 3.3, 2.65), loud("note-after.wav", 1.5, 4.4)
+    print("       note:", a); print("       from its middle:", b); print("       after it:", c)
+    check(a and 2.27 < a[0] < 2.33 and a[-1] < 4.33, "Only on MIDI: from the start of the note to its end")
+    same = [(level("note.wav", t, t + .02), level("note-middle.wav", t - 2.65, t - 2.63)) for t in (2.8 + i * .02 for i in range(74))]
+    print("       both:", [(round(x, 2), round(y, 2)) for x, y in same][:30])
+    check(b and b[-1] < 4.33 and sum(abs(x - y) for x, y in same) < .1 * sum(x for x, _ in same), "from the middle of the note: in time with its start")
+    check(not c, "silent after it")
 except Exception as e: check(False, "rendered sound: " + repr(e))
 sys.exit(0 if "ALL PASSED" in result and good else 1)

@@ -29,10 +29,10 @@ local function file(take)
   return r.GetMediaSourceFileName(s):match("[^/\\]+$")
 end
 -- the whole project as a 16 bit WAV, only this track (nil: all but the plug-in)
-local function render(name, only)
+local function render(name, only, from)
   for t = 0, r.CountTracks(0) - 1 do r.SetMediaTrackInfo_Value(r.GetTrack(0, t), "B_MUTE", t == only and 0 or 1) end
   r.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true) r.GetSetProjectInfo_String(0, "RENDER_PATTERN", name, true) r.GetSetProjectInfo_String(0, "RENDER_FORMAT", "ZXZhdxAAAQ==", true)
-  r.GetSetProjectInfo(0, "RENDER_SETTINGS", 0, true) r.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 0, true) r.GetSetProjectInfo(0, "RENDER_STARTPOS", 0, true) r.GetSetProjectInfo(0, "RENDER_ENDPOS", 6, true)
+  r.GetSetProjectInfo(0, "RENDER_SETTINGS", 0, true) r.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 0, true) r.GetSetProjectInfo(0, "RENDER_STARTPOS", from or 0, true) r.GetSetProjectInfo(0, "RENDER_ENDPOS", 6, true)
   r.GetSetProjectInfo(0, "RENDER_CHANNELS", 2, true) r.GetSetProjectInfo(0, "RENDER_SRATE", 44100, true)
   r.Main_OnCommand(42230, 0) wait(1)
   for t = 0, r.CountTracks(0) - 1 do r.SetMediaTrackInfo_Value(r.GetTrack(0, t), "B_MUTE", 0) end
@@ -153,18 +153,14 @@ local function go()
   local function ppq(t) return r.MIDI_GetPPQPosFromProjTime(take, t) end
   r.MIDI_InsertNote(take, false, false, ppq(2.3), ppq(4.3), 0, 62, 100, true) r.MIDI_Sort(take)
   signal("drag6") waitFor("dropped6")
-  local function first(from, sec)              -- when the plug-in is first heard, seconds of the project
+  local function meter(from, sec)              -- what the meter shows, for the log
     r.SetEditCurPos(from, false, false) r.OnPlayButton()
-    local e, at = r.time_precise() + sec, nil
-    while r.time_precise() < e do local now = r.GetPlayPosition()   -- (the meter still shows the last playback for a moment)
-      if not at and now > from + 0.08 and r.Track_GetPeakInfo(r.GetTrack(0, 0), 0) > 0.02 then at = now end coroutine.yield() end
-    r.OnStopButton() wait(0.3) say("       from " .. from .. ": first heard " .. tostring(at)) return at
+    local e, line = r.time_precise() + sec, {}
+    while r.time_precise() < e do line[#line+1] = string.format("%.2f:%.2f", r.GetPlayPosition(), r.Track_GetPeakInfo(r.GetTrack(0, 0), 0)) wait(0.05) end
+    r.OnStopButton() wait(1) say("       meter " .. table.concat(line, " "))
   end
-  local a = first(1, 2)
-  check(a and a > 2.25 and a < 2.5, "Only on MIDI: silent up to the note, then at once")
-  local a2 = first(2.65, 0.9)                 -- kicks at 2.3, 2.8, 3.3
-  check(a2 and a2 > 2.7 and a2 < 3.0, "from the middle of the note: in time with its start")
-  check(first(4.4, 1.2) == nil, "silent after it")
+  meter(2.65, 0.9) meter(4.4, 0.7)
+  render("note", 0) render("note-middle", 0, 2.65) render("note-after", 0, 4.4)        -- run.py looks at them
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

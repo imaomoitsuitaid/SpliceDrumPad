@@ -103,9 +103,26 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
     }
 }
 
+bool resetCuts (Fill& f, int layer, int loopSteps)
+{
+    auto& l = f.layers[(size_t) layer];
+    const auto before = l.cuts;
+    const auto plain = plainCuts (l.sound.loop, loopSteps, f.length);
+    if (l.unshuffled.size() == l.cuts.size())
+    {
+        std::copy (l.unshuffled.begin(), l.unshuffled.end(), l.cuts.begin());
+        // a shorter length since then can leave nothing of it
+        if (std::none_of (l.cuts.begin() + f.firstCell(), l.cuts.end(), [] (const Cut& c) { return c.vel > 0; })) l.cuts = plain;
+    }
+    else if (l.sound.loop) l.cuts = plain;
+    l.unshuffled.clear();
+    return l.cuts != before;
+}
+
 bool shuffleCuts (Fill& f, int layer, juce::Random& r)
 {
     auto& cuts = f.layers[(size_t) layer].cuts;
+    auto& original = f.layers[(size_t) layer].unshuffled;
     const auto before = cuts;
     const int first = f.firstCell();
     for (int unit : { 2, 1 })                                   // eighths, so it stays a rhythm; 16ths if that changes nothing or is too short
@@ -117,7 +134,9 @@ bool shuffleCuts (Fill& f, int layer, juce::Random& r)
             for (int i = n - 1; i > 0; --i)
                 for (int k = 0, j = r.nextInt (i + 1); k < unit; ++k)
                     std::swap (cuts[(size_t) (first + i * unit + k)], cuts[(size_t) (first + j * unit + k)]);
-            if (cuts != before) return true;
+            if (cuts == before) continue;
+            if (original.empty()) original.assign (before.begin(), before.end());
+            return true;
         }
     }
     return false;
@@ -188,11 +207,16 @@ juce::ValueTree Project::toTree() const
         for (auto& l : f.layers)
         {
             auto y = soundToTree (l.sound, "Layer");
-            juce::String s;                                     // seven hex digits per cell: velocity, roll, backwards, part
-            for (auto& x : l.cuts)
-                s << juce::String::toHexString ((int) x.vel).paddedLeft ('0', 2) << juce::String::toHexString ((int) x.roll)
-                  << (x.back ? "1" : "0") << juce::String::toHexString ((int) x.part).paddedLeft ('0', 3);
-            y.setProperty ("cuts", s, nullptr);
+            auto write = [&] (const char* name, const auto& all)
+            {
+                juce::String s;                                     // seven hex digits per cell: velocity, roll, backwards, part
+                for (auto& x : all)
+                    s << juce::String::toHexString ((int) x.vel).paddedLeft ('0', 2) << juce::String::toHexString ((int) x.roll)
+                      << (x.back ? "1" : "0") << juce::String::toHexString ((int) x.part).paddedLeft ('0', 3);
+                y.setProperty (name, s, nullptr);
+            };
+            write ("cuts", l.cuts);
+            if (! l.unshuffled.empty()) write ("unshuffled", l.unshuffled);
             c.appendChild (y, nullptr);
         }
         t.appendChild (c, nullptr);
@@ -245,12 +269,17 @@ Project Project::fromTree (const juce::ValueTree& t)
             {
                 auto& l = f.layers[(size_t) i];
                 l.sound = soundFromTree (c.getChild (i));
-                const auto s = c.getChild (i)["cuts"].toString();
-                for (int k = 0; k < fillCells && k * 7 + 6 < s.length(); ++k)
+                auto read = [&] (const char* name, auto& all)
                 {
-                    auto hex = [&] (int from, int n) { return s.substring (k * 7 + from, k * 7 + from + n).getHexValue32(); };
-                    l.cuts[(size_t) k] = { (juce::uint8) juce::jlimit (0, 127, hex (0, 2)), (juce::uint8) juce::jlimit (1, 8, hex (2, 1)), (juce::int16) hex (4, 3), hex (3, 1) != 0 };
-                }
+                    const auto s = c.getChild (i)[name].toString();
+                    for (int k = 0; k < fillCells && k * 7 + 6 < s.length(); ++k)
+                    {
+                        auto hex = [&] (int from, int n) { return s.substring (k * 7 + from, k * 7 + from + n).getHexValue32(); };
+                        all[(size_t) k] = { (juce::uint8) juce::jlimit (0, 127, hex (0, 2)), (juce::uint8) juce::jlimit (1, 8, hex (2, 1)), (juce::int16) hex (4, 3), hex (3, 1) != 0 };
+                    }
+                };
+                read ("cuts", l.cuts);
+                if (c.getChild (i).hasProperty ("unshuffled")) { l.unshuffled.resize (fillCells); read ("unshuffled", l.unshuffled); }
             }
         }
     }

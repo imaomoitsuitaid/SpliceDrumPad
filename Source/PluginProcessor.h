@@ -25,12 +25,13 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
 
-    void setLaneSample (int slot, const SampleInfo&);
+    void setLaneSample (int slot, const SampleInfo&, bool ownUndoStep = true);
     // Follow the tempo or not; a layer of the fill then starts from the uncut sound
     void setLoop (int slot, bool);
     enum class Chop { plain, random, stutter };
     void chop (int layer, Chop);
     bool shuffle (int layer);                                   // the cuts of this layer in another order. false: nothing to move
+    bool resetOrder (int layer);                                // as before shuffling, or as recorded. false: it is already
     int loopStepsOf (int slot) const;                           // 16ths of the loop in this slot, 16 if there is none
     // How loud each 16th of the loop is, without the fading tail of a sample that has no tempo, in whole beats
     std::vector<float> phraseLevels (int slot) const;
@@ -45,9 +46,11 @@ public:
     void previewFile (const juce::File&);
     void previewLane (int slot, int cell = -1);
     void stopAll();
-    // The plug-in's own Play button. aroundFill: over and over the bar line with the fill, instead of the whole pattern
-    void setFreeRun (bool b, bool aroundFill = false) { freeFill = aroundFill; freeRun = b; }
+    // The plug-in's own Play button. onlyFill: the fill alone, over and over, instead of the pattern
+    void setFreeRun (bool b, bool onlyFill = false) { freeFill = onlyFill; freeRun = b; }
     bool isPlayingFill() const { return freeRun && freeFill; }
+    // While the Fill page is on the screen, the drums are silent. Not when the DAW renders, and not once the window is closed.
+    void setFillOnScreen (bool b) { fillOnScreen = b; }
     bool isFreeRunning() const { return freeRun; }
     int playingStep() const { return shownStep; }               // -1 = not playing
     int playingCell() const { return shownCell; }               // of the fill
@@ -67,6 +70,8 @@ public:
     // For REAPER: one track per lane (or layer of the fill), one item per hit, straight from the sample files.
     std::vector<ReaperTrackItems> exportItems (bool ofFill);
 
+    // What the window showed last, for the next time it opens. Saved with the project, not part of undo.
+    struct View { bool fill = false; int page = 0, fillPage = 0, lane = 0, layer = firstLayer; } view;
     ReaperHost reaper;
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &reaper; }
 
@@ -117,7 +122,7 @@ private:
     struct Command { enum { none, file, lane, stop } what = none; SamplePtr sample; int index = 0, cell = -1; };
     std::vector<Command> commands, running;
 
-    std::atomic<bool> freeRun { false }, freeFill { false }, hostPlaying { false };
+    std::atomic<bool> freeRun { false }, freeFill { false }, fillOnScreen { false }, hostPlaying { false };
     std::atomic<int> shownStep { -1 }, shownCell { -1 };
     std::atomic<double> lastBpm { 176.0 };
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;

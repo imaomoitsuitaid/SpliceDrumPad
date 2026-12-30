@@ -142,7 +142,7 @@ static juce::ValueTree onlyTheFill (const Project& p)
     while (t.getNumChildren() > 1) t.removeChild (1, nullptr);
     for (auto* what : { "current", "currentFill", "swing", "master", "bpm", "followHost" }) t.removeProperty (what, nullptr);
     for (auto* what : { "on", "every" }) t.getChild (0).removeProperty (what, nullptr);
-    for (auto layer : t.getChild (0)) for (auto* what : { "mute", "solo", "lock" }) layer.removeProperty (what, nullptr);
+    for (auto layer : t.getChild (0)) for (auto* what : { "mute", "solo", "lock", "unshuffled" }) layer.removeProperty (what, nullptr);
     return t;
 }
 

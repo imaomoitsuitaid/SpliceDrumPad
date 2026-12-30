@@ -63,6 +63,7 @@ struct Layer
 {
     Lane sound;
     std::array<Cut, fillCells> cuts {};                         // the last one ends at the bar line, so a new length keeps the rest in place
+    std::vector<Cut> unshuffled;                                // all cells as they were before the first shuffle; empty = not shuffled
     Layer() { sound.kind = Kind::fill; }
 };
 
@@ -82,9 +83,9 @@ struct Fill
         return fillCells;
     }
     // which cell the k-th 16th of the song is, -1 = none
-    int cellAt (juce::int64 k) const
+    int cellAt (juce::int64 k, int everyBars = 0) const
     {
-        const juce::int64 n = every * 16, at = ((k % n) + n) % n - (n - length);
+        const juce::int64 n = (everyBars > 0 ? everyBars : every) * 16, at = ((k % n) + n) % n - (n - length);
         return at < 0 ? -1 : firstCell() + (int) at;
     }
 };
@@ -95,6 +96,7 @@ inline bool isLayer (int slot) { return slot >= firstLayer; }
 std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
 // Ready-made ways to cut the part of a layer that plays. level = how loud each 16th of its loop is: nearly silent ones are not picked.
 void chopRandom (Fill&, int layer, const std::vector<float>& level, juce::Random&);  // parts swapped, repeated, turned round
+bool resetCuts (Fill&, int layer, int loopSteps);                                       // the order before shuffling; if not shuffled, a phrase as recorded. false: nothing to put back
 bool shuffleCuts (Fill&, int layer, juce::Random&);                                    // what is there now in another order, nothing added or lost. false: nothing to move
 void chopStutter (Fill&, int layer, const std::vector<float>& level);                // repeats that get faster towards the bar line
 

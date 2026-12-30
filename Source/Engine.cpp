@@ -398,6 +398,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
     const int quietFrom = fill.firstPlaying();
     double start = t.ppq;                                       // of this block
     if (wasPlaying && ! t.playing) fadeAll();
+    if (hadDrums && ! t.drums) for (int i = 0; i < maxLanes; ++i) releaseLane (i, 0);
+    hadDrums = t.drums;
     if (t.playing)
     {
         // Host positions carry rounding errors; go on from our own count unless the host really jumped.
@@ -418,8 +420,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
                 }
             };
-            const int cell = t.fill ? fill.cellAt (k) : -1;
-            if (t.pattern && (cell < quietFrom || ! fill.stopDrums))
+            const int cell = t.fill ? fill.cellAt (k, t.every) : -1;
+            if (t.pattern && t.drums && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
                 hits.clear();
@@ -462,8 +464,9 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             renderTo (pos);
             if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
             if (! m.isNoteOnOrOff()) continue;
+            if (m.isNoteOn() && ! t.drums) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
-            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0)) >= quietFrom) continue;
+            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0), t.every) >= quietFrom) continue;
             int sliceLane = -1;
             for (int i = 0; i < (int) p.lanes.size(); ++i)
                 if (p.lanes[(size_t) i].loop && p.loopChannel (i) == m.getChannel()) sliceLane = i;

@@ -49,7 +49,9 @@ public:
     void prepare (double sampleRate);
     void reset();
 
-    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false; };
+    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false;
+                       bool drums = true;                       // false: neither the pattern nor MIDI sounds, only the fill
+                       int every = 0; };                        // bars from fill to fill, 0 = as set in the fill
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
@@ -79,7 +81,7 @@ private:
 
     std::array<Voice, 48> voices;
     double sr = 44100.0, expectedPpq = -1.0, bpmNow = 120.0;
-    bool wasPlaying = false;
+    bool wasPlaying = false, hadDrums = true;
     juce::uint32 counter = 0;
     std::vector<Hit> hits;
 };

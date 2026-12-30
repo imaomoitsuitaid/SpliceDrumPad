@@ -146,8 +146,8 @@ public:
     struct FillView : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
     {
         explicit FillView (SpliceDrumPadEditor&);
-        static constexpr int headWidth = 254, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
-        enum Zone { name, star, dice, shuffle, mute, solo, cells, none };
+        static constexpr int headWidth = 278, headerHeight = 66, rulerHeight = 20, footerHeight = 32;
+        enum Zone { name, star, dice, shuffle, reset, mute, solo, cells, none };
         struct Spot { int layer = -1; Zone zone = none; int cell = -1; };
         juce::Rectangle<int> row (int layer) const;
         juce::Rectangle<int> icon (int layer, Zone) const;
@@ -168,6 +168,7 @@ public:
         void refresh();
         void cutMenu (int layer, int cell);
         void layerMenu (int layer);
+        bool canReset (int layer) const;
         void silence();                                         // the selected cell
         void setPart (int part);                                // of the sample, for the selected cell
         Cut* selectedCut (Project&) const;                      // nullptr if none is selected
@@ -176,7 +177,8 @@ public:
         SpliceDrumPadEditor& ed;
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
         juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" };
-        juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
+        juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" }, clearAll { "Clear fill" };
+        juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
         // Several selected cells: Ctrl + click one by one, Shift + click all up to there, also over several layers. One bit per cell.
@@ -260,12 +262,13 @@ public:
     FillView fill;
     Detail detail;
 
+    void randomSounds();                                        // of the page you see
+
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void refresh();
     void templatesMenu();
-    void randomSounds();
     void refreshUpdate();
 
     juce::SharedResourcePointer<UpdateChecker> updater;

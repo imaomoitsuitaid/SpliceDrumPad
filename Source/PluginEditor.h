@@ -176,7 +176,7 @@ public:
 
         SpliceDrumPadEditor& ed;
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
-        juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" };
+        juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" }, clearAll { "Clear fill" };
         juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel;

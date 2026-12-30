@@ -202,6 +202,7 @@ juce::ValueTree Project::toTree() const
         juce::ValueTree c ("Fill");
         c.setProperty ("on", f.on, nullptr);
         c.setProperty ("stopDrums", f.stopDrums, nullptr);
+        c.setProperty ("byMidi", f.byMidi, nullptr);
         c.setProperty ("every", f.every, nullptr);
         c.setProperty ("length", f.length, nullptr);
         for (auto& l : f.layers)
@@ -261,6 +262,7 @@ Project Project::fromTree (const juce::ValueTree& t)
             auto& f = p.fills[(size_t) nextFill++];
             f.on = c["on"];
             f.stopDrums = c.getProperty ("stopDrums", true);
+            f.byMidi = c["byMidi"];
             const int every = c["every"], length = c["length"];
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;

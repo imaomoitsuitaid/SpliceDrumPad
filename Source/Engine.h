@@ -1,5 +1,6 @@
 #pragma once
 #include "Model.h"
+#include <bitset>
 
 // ============================================================================
 //  Turns a Project into sound. No GUI, no files: used by the plug-in, the WAV
@@ -51,12 +52,14 @@ public:
 
     struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false;
                        bool drums = true;                       // false: neither the pattern nor MIDI sounds, only the fill
-                       int every = 0; };                        // bars from fill to fill, 0 = as set in the fill
+                       int every = 0;                           // bars from fill to fill, 0 = as set in the fill
+                       bool gate = false; };                    // the fill sounds only while a MIDI note is held; notes play no drums then
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
     void previewLane (const Snapshot&, int slot, int cell = -1); // audio thread; cell: only this part of a fill
     void fadeAll();
+    std::atomic<int> gateCell { -1 };                           // gate: the cell at the end of the last block, -1 = no note
     std::array<std::atomic<int>, maxSlots> hitCounter {};       // for the lights in the editor
 
 private:
@@ -67,6 +70,7 @@ private:
         SamplePtr sample; LoopPtr loop;
         double pos = 0.0, end = 0.0, rate = 1.0;                // in source samples; reversed one-shots run from end to pos
         bool reverse = false;
+        bool hold = false;                                      // loops: fades out standing still, so nothing of the next hit slips through
         float left = 1.0f, right = 1.0f;
         double played = 0.0, length = 0.0;                      // output samples
         float gain = 0.0f, target = 1.0f, slope = 0.01f;
@@ -83,6 +87,15 @@ private:
     double sr = 44100.0, expectedPpq = -1.0, bpmNow = 120.0;
     bool wasPlaying = false, hadDrums = true;
     juce::uint32 counter = 0;
+    // Where MIDI notes are held in this block, in samples. Over the grid of the fill lies the note: the fill begins at the
+    // bar line (short ones: half bar, beat) at or before the start of the note, and goes round if the note is longer.
+    struct Span { double from, to; juce::int64 anchor; bool startsHere; };
+    std::array<Span, 64> spans; size_t numSpans = 0;
+    std::bitset<16 * 128> held;
+    bool gateOpen = false;
+    juce::int64 gateAnchor = 0;
+    double gateClosed = -1.0e9;                                 // ppq
+    void findSpans (const juce::MidiBuffer*, double from, double ppqPerSample, int fillLength);
     std::vector<Hit> hits;
 };
 

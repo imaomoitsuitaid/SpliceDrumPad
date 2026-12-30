@@ -209,6 +209,9 @@ void Engine::reset()
     for (auto& v : voices) v = {};
     expectedPpq = -1.0;
     wasPlaying = false;
+    held.reset();
+    gateOpen = false;
+    gateClosed = -1.0e9;
 }
 
 Engine::Voice& Engine::freeVoice()
@@ -282,7 +285,7 @@ void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, doubl
                 gap = juce::jmin (gap, lp->audio.getNumSamples() - gap);
                 if (gap < 0.008 * sr)                            // the slice that follows: play on without a seam
                 {
-                    v.gate = gate; v.target = 1.0f; v.left = left; v.right = right;
+                    v.gate = gate; v.hold = false; v.target = 1.0f; v.left = left; v.right = right;
                     v.rate = perStep / samplesPerStep;
                     return;
                 }
@@ -355,7 +358,7 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
         {
             if (v.isLoop)
             {
-                if (v.gate <= 0.0) v.target = 0.0f;
+                if (v.gate <= 0.0) { v.target = 0.0f; v.hold = v.rate > 0.0; }
                 v.gate -= 1.0;
             }
             if (v.gain < v.target) v.gain = juce::jmin (v.target, v.gain + v.slope);
@@ -373,9 +376,10 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
                 at = v.reverse ? v.end - 1.0 - v.played * v.rate : v.pos + v.played * v.rate;
                 v.played += 1.0;
             }
+            else if (v.hold) at = juce::jmax (0.0, v.pos - 4.0 * v.rate);      // (the end may be a sample or two late)
             L[i] += hermite (l, n, juce::jmax (0.0, at)) * g * v.left;
             if (R != nullptr) R[i] += hermite (r, n, juce::jmax (0.0, at)) * g * v.right;
-            if (v.isLoop)
+            if (v.isLoop && ! v.hold)
             {
                 v.pos += v.rate;
                 if (v.pos >= n) v.pos -= n; else if (v.pos < 0.0) v.pos += n;
@@ -383,6 +387,34 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
         }
         if (! v.active) { v.sample.reset(); v.loop.reset(); }   // never the last owner, see SpliceDrumPadProcessor::keepAlive
     }
+}
+
+void Engine::findSpans (const juce::MidiBuffer* midi, double from, double ppqPerSample, int fillLength)
+{
+    constexpr double forever = 1.0e12;
+    numSpans = 0;
+    if (gateOpen) spans[numSpans++] = { -forever, forever, gateAnchor, false };
+    if (midi != nullptr)
+        for (const auto meta : *midi)
+        {
+            const auto m = meta.getMessage();
+            const double at = juce::jmax (0, meta.samplePosition), q = from + at * ppqPerSample;
+            auto* last = numSpans > 0 ? &spans[numSpans - 1] : nullptr;
+            const bool was = held.any();
+            if (m.isAllNotesOff() || m.isAllSoundOff()) held.reset();
+            else if (m.isNoteOnOrOff()) held.set ((size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber()), m.isNoteOn());
+            else continue;
+            if (was && held.none() && last != nullptr) { last->to = at; gateClosed = q; }
+            else if (! was && held.any())
+            {
+                if (last != nullptr && last->to >= at - 1.0) { last->to = forever; continue; }        // note to note: it just goes on
+                if (numSpans == spans.size()) continue;
+                const int grid = juce::jmin (16, fillLength);
+                if (q - gateClosed > 0.02) gateAnchor = (juce::int64) std::floor ((q + 0.03) * 4.0 / grid) * grid;        // (a note may come a hair early)
+                spans[numSpans++] = { at, forever, gateAnchor, true };
+            }
+        }
+    gateOpen = held.any() && numSpans > 0 && spans[numSpans - 1].to >= forever;
 }
 
 void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snapshot& s, const Transport& t, const juce::MidiBuffer* midi)
@@ -397,6 +429,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
     std::array<Event, 512> events; size_t num = 0;
     const auto& fill = p.fill();
     const int quietFrom = fill.firstPlaying();
+    if (! t.playing) { held.reset(); gateOpen = false; gateClosed = -1.0e9; gateCell = -1; }
     double start = t.ppq;                                       // of this block
     if (wasPlaying && ! t.playing) fadeAll();
     if (hadDrums && ! t.drums) for (int i = 0; i < maxLanes; ++i) releaseLane (i, 0);
@@ -406,10 +439,24 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         // Host positions carry rounding errors; go on from our own count unless the host really jumped.
         double from = t.ppq;
         if (wasPlaying && std::abs (from - expectedPpq) < 0.002) from = expectedPpq;
-        else if (wasPlaying) fadeAll();
+        else if (wasPlaying) { fadeAll(); held.reset(); gateOpen = false; gateClosed = -1.0e9; }
         const double to = from + numSamples * ppqPerSample;
         const int steps = p.pattern().numSteps();
         const double patLen = steps * 0.25;
+        findSpans (midi, from, ppqPerSample, fill.length);
+        const double tolerance = 0.003 * sr;                    // notes and grid may differ by a rounding error
+        const auto cellIn = [&] (const Span& x, juce::int64 k) { return fill.firstCell() + (int) (((k - x.anchor) % fill.length + fill.length) % fill.length); };
+        const auto cellByNote = [&] (juce::int64 k)
+        {
+            const double at = juce::jmax (0.0, ((double) k * 0.25 - from) / ppqPerSample) + tolerance;
+            for (size_t i = 0; i < numSpans; ++i) if (at >= spans[i].from && at < spans[i].to) return cellIn (spans[i], k);
+            return -1;
+        };
+        const bool gate = t.fill && t.gate;
+        if (gate)
+            for (size_t i = 0; i < numSpans; ++i)
+                if (spans[i].to < numSamples && num < events.size()) events[num++] = { (int) spans[i].to, { 0.0, 0.0, -1, 0, -1 } };     // the note ends
+        gateCell = gate && gateOpen ? cellIn (spans[numSpans - 1], (juce::int64) std::floor (to * 4.0 - 1.0e-6)) : -1;
         for (auto k = (juce::int64) std::floor (from * 4.0) - 1; k <= (juce::int64) std::floor (to * 4.0); ++k)
         {
             auto add = [&] (double offset)
@@ -421,7 +468,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
                 }
             };
-            const int cell = t.fill ? fill.cellAt (k, t.every) : -1;
+            const int cell = ! t.fill ? -1 : gate ? cellByNote (k) : fill.cellAt (k, t.every);
             if (t.pattern && t.drums && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
@@ -429,7 +476,25 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                 collectHits (p, (int) (k - cycle * steps), hits);
                 add (cycle * patLen);
             }
-            if (cell >= 0)
+            if (gate)
+            {
+                for (size_t i = 0; i < numSpans; ++i)
+                {
+                    const auto& x = spans[i];
+                    hits.clear();
+                    collectCuts (p, cellIn (x, k), hits);
+                    for (auto& h : hits)
+                    {
+                        const double when = (double) k * 0.25 + h.ppq, at = (when - from) / ppqPerSample;
+                        const bool here = when >= from - 1.0e-9 && when < to - 1.0e-9 && at + tolerance >= x.from && at + tolerance < x.to;
+                        // the note comes a little after the cell began: the cell starts with the note
+                        const bool late = ! here && x.startsHere && h.ppq == 0.0 && at < x.from && x.from - at < 0.125 / ppqPerSample && x.from < x.to;
+                        if ((here || late) && s.audible (h.lane) && num < events.size())
+                            events[num++] = { juce::jlimit (0, numSamples - 1, (int) juce::jmax (at, x.from)), h };
+                    }
+                }
+            }
+            else if (cell >= 0)
             {
                 hits.clear();
                 collectCuts (p, cell, hits);
@@ -449,6 +514,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         {
             const auto& h = events[next].hit;
             renderTo (events[next].offset);
+            if (h.lane < 0) { for (int i = 0; i < maxLayers; ++i) releaseLane (firstLayer + i, at); for (auto& v : voices) if (v.active && v.isLoop && isLayer (v.lane)) v.hold = v.rate > 0.0; continue; }
             if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back);
             else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back);
         }
@@ -465,7 +531,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             renderTo (pos);
             if (m.isAllNotesOff() || m.isAllSoundOff()) { fadeAll(); continue; }
             if (! m.isNoteOnOrOff()) continue;
-            if (m.isNoteOn() && ! t.drums) continue;
+            if (m.isNoteOn() && (! t.drums || (t.gate && t.playing))) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
             if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0), t.every) >= quietFrom) continue;
             int sliceLane = -1;

@@ -756,7 +756,7 @@ void SpliceDrumPadEditor::Grid::laneMenu (int lane)
 // ---- fill -------------------------------------------------------------------
 SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
 {
-    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &stopDrums, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &clearAll,
+    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &stopDrums, (juce::Component*) &byMidi, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &clearAll,
                                 (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel }) addAndMakeVisible (c);
     for (int i = 0; i < numFills; ++i)
     {
@@ -802,6 +802,13 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().on = b; }); };
     stopDrums.setTooltip ("On: the drums stop where the first layer starts to play.  Off: the pattern goes on underneath");
     stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
+    byMidi.setTooltip ("On: put a MIDI item on the track of this plug-in. The fill is heard only while there is a note, any note, instead of every few bars. It starts from the bar line and goes round if the note is longer. While the DAW plays, notes then play no drums.");
+    byMidi.onClick = [this]
+    {
+        const bool b = byMidi.getToggleState();
+        ed.proc.edit ([b] (Project& p) { p.fill().byMidi = b; if (b) p.fill().on = true; });
+        ed.message (b ? "The fill now plays only where there are MIDI notes on this track, as long as they last" : "The fill plays every few bars again");
+    };
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
     lengthLabel.setText ("Length", juce::dontSendNotification);
@@ -844,6 +851,9 @@ void SpliceDrumPadEditor::FillView::refresh()
     for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
     on.setToggleState (f.on, juce::dontSendNotification);
     stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
+    byMidi.setToggleState (f.byMidi, juce::dontSendNotification);
+    for (auto* b : every) b->setEnabled (! f.byMidi);
+    for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! f.byMidi);
     const auto snap = ed.proc.getSnapshot();
     for (int i = 0; i < maxLayers; ++i)
     {
@@ -878,7 +888,8 @@ void SpliceDrumPadEditor::FillView::resized()
     lengthLabel.setBounds (a.removeFromLeft (50));
     for (auto* b : lengths) { b->setBounds (a.removeFromLeft (62)); a.removeFromLeft (3); }
     a.removeFromLeft (14);
-    stopDrums.setBounds (a.removeFromLeft (210));
+    stopDrums.setBounds (a.removeFromLeft (196));
+    byMidi.setBounds (a.removeFromLeft (156));
     a = r.removeFromBottom (24).withTrimmedLeft (headWidth - 10);
     plain.setBounds (a.removeFromLeft (76)); a.removeFromLeft (4);
     random.setBounds (a.removeFromLeft (110)); a.removeFromLeft (4);
@@ -937,7 +948,7 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
     const auto& f = ed.proc.project().fill();
     g.setColour (C::dim);
     g.setFont (font (11.0f));
-    g.drawFittedText ("The drums are silent while this page is open", note, juce::Justification::centredRight, 2);
+    if (note.getWidth() > 130) g.drawFittedText ("The drums are silent while this page is open", note, juce::Justification::centredRight, 2);
     const auto snap = ed.proc.getSnapshot();
     const int playing = ed.proc.playingCell(), first = f.firstCell();
     g.setFont (font (11.0f));

@@ -370,6 +370,44 @@ int main (int argc, char** argv)
             check (q2.project().fill().length == 8, "its tail does not count: " + juce::String (q2.project().fill().length) + " cells");
             at (all, { 0, 2, 4, 6 }, "it keeps its speed and ends on the bar line");
         }
+        {
+            // ---- only where there are MIDI notes ----
+            SpliceDrumPadProcessor g (&lib);
+            g.setTempo (bpm);
+            g.setLaneSample (0, info (kick));
+            g.setLaneSample (f0, info (phrase));
+            const double S = 240.0;                             // ticks per 16th
+            auto notes = [&] (std::vector<std::array<double, 3>> list) { juce::MidiMessageSequence m; for (auto& x : list) { m.addEvent (juce::MidiMessage::noteOn (1, (int) x[2], 1.0f), x[0] * S); m.addEvent (juce::MidiMessage::noteOff (1, (int) x[2]), x[1] * S); } m.sort(); return m; };
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.byMidi = true; x.on = true; x.every = 4; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = false; for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); });
+            const std::vector<double> bar { 0, 2, 5, 8, 11, 12, 14 };          // of the phrase
+            auto in = [&] (double from, double to, double shift) { std::vector<double> v; for (double b = shift; b < to; b += 16) for (auto x : bar) if (x + b >= from && x + b < to) v.push_back (x + b); return v; };
+            auto run = [&] (const juce::MidiMessageSequence& m, double cells) { return play (g, sr, bpm, 0.0, cells * st / sr, &m); };
+            check (run (notes ({}), 64).getMagnitude (0, (int) (64 * st)) == 0.0f, "MIDI only: no notes, no fill");
+            at (run (notes ({ { 16, 32, 60 } }), 48), in (16, 32, 0), "MIDI only: the fill sounds where the note is, with a note of a drum too");
+            {
+                const auto b = run (notes ({ { 16, 32, 36 } }), 48);
+                check (b.getMagnitude (0, (int) (15.9 * st)) == 0.0f && b.getMagnitude ((int) (32.2 * st), (int) (15 * st)) == 0.0f, "MIDI only: silent before and after the note");
+            }
+            at (run (notes ({ { 8, 13, 40 } }), 32), in (8, 13, 0), "MIDI only: a note in the middle of the bar lets that part through");
+            at (run (notes ({ { 0, 40, 40 } }), 48), in (0, 40, 0), "MIDI only: a long note, the fill goes round");
+            at (run (notes ({ { 16.004, 24.004, 40 }, { 24.004, 32.004, 43 } }), 40), in (16, 32, 0), "MIDI only: notes a hair late, one right after the other");
+            at (run (notes ({ { 15.996, 31.996, 40 } }), 40), in (16, 32, 0), "MIDI only: a hair early");
+            at (run (notes ({ { 0, 32, 40 }, { 8, 12, 43 } }), 40), in (0, 32, 0), "MIDI only: a short note over a long one changes nothing");
+            g.edit ([] (Project& q) { q.fill().length = 8; });
+            at (run (notes ({ { 16, 24, 40 } }), 40), { 16, 19, 20, 22 }, "MIDI only: a short fill also in the first half of the bar");
+            // two bars, starting at an odd bar
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.length = 32; x.layers[0].cuts = {}; for (int c : { 0, 4, 20 }) x.layers[0].cuts[(size_t) c] = { 100, 1, 0, false }; });
+            at (run (notes ({ { 16, 48, 40 } }), 60), { 16, 20, 36 }, "MIDI only: two bars start where the note starts");
+            at (run (notes ({ { 16, 32, 40 }, { 32, 48, 40 } }), 60), { 16, 20, 36 }, "MIDI only: two notes in a row are like one");
+            // with the pattern
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = true; for (int s2 = 0; s2 < 32; s2 += 4) q.pattern().steps[0][(size_t) s2] = { 127, 1 }; });
+            at (run (notes ({ { 16, 32, 40 } }), 44), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32, 36, 40 }, "MIDI only: the drums make room for it and come back");
+            const auto xml = g.project().toTree();
+            check (Project::fromTree (xml).fill().byMidi, "MIDI only is saved");
+            g.edit ([] (Project& q) { q.fill().byMidi = false; q.fill().every = 2; });
+            const auto none = notes ({});
+            at (run (none, 34), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32 }, "switched off: every few bars again");
+        }
         // ready-made cuts
         for (int len : { 4, 8, 16, 32 })
         {
@@ -1173,6 +1211,19 @@ int main (int argc, char** argv)
                 check (q.project().fill().empty() && q.project().fill().layers[0].cuts[24].vel == 0 && ! q.project().fills[1].empty() && q.project().lanes[0].path == b.lanes[0].path && q.project().pattern().steps == b.pattern().steps, "Clear fill: only this fill");
                 q.undo();
                 check (q.project().fill().layers[0].sound.path == b.fill().layers[0].sound.path && q.project().fill().layers[0].cuts == b.fill().layers[0].cuts, "undo brings it back");
+            }
+            {
+                // ---- the check box ----
+                p.edit ([] (Project& q) { q.fills = {}; });
+                e->showFill (true);
+                ed->setSize (1040, 620);
+                e->fill.byMidi.setToggleState (true, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
+                check (p.project().fill().byMidi && p.project().fill().on && ! e->fill.every[0]->isEnabled(), "Only on MIDI notes: switches the fill on, \"every\" is dim");
+                shoot (juce::String (argv[2]).replace (".png", "-bymidi.png"));
+                e->fill.byMidi.setToggleState (false, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
+                check (! p.project().fill().byMidi && e->fill.every[0]->isEnabled(), "and back");
+                ed->setSize (1220, 720);
+                p.edit ([] (Project& q) { q.fills = {}; });
             }
             // ---- fill presets ----
             p.fillPresets.folder = work.getChildFile ("fill presets");

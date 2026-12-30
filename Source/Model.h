@@ -70,6 +70,7 @@ struct Layer
 // Plays in the last 16ths before every n-th bar line of the song
 struct Fill
 {
+    bool byMidi = false;                                        // plays only while the DAW sends a note, wherever that is, instead of every n bars
     bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     std::array<Layer, maxLayers> layers;

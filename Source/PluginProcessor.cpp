@@ -384,13 +384,14 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     const auto& fill = s->project.fill();
     Engine::Transport t { playing && (s->project.followHost || fill.on), ppq, bpm, s->project.followHost, fill.on };
+    t.gate = fill.byMidi && playing;
     const bool free = freeRun && ! playing, around = free && freeFill;
     t.drums = isNonRealtime() || ! (fillOnScreen || around);
     if (free)
     {
         const int bars = (fill.length + 15) / 16;               // only the fill: every bar or two, and it starts at once
         if (! wasFree || around != wasFill) freePpq = around ? bars * 4.0 - fill.length * 0.25 : 0.0;
-        t = { true, freePpq, bpm, true, around || fill.on, t.drums, around ? bars : 0 };
+        t = { true, freePpq, bpm, true, around || (fill.on && ! fill.byMidi), t.drums, around ? bars : 0 };
         freePpq += n * bpm / 60.0 / sr;
     }
     wasFree = free;
@@ -402,7 +403,7 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const auto k = (juce::int64) std::floor (t.ppq * 4.0);
     const int steps = s->project.pattern().numSteps();
     shownStep = t.playing && t.pattern ? (int) (((k % steps) + steps) % steps) : -1;
-    shownCell = t.playing && t.fill ? fill.cellAt (k, t.every) : -1;
+    shownCell = t.playing && t.gate ? engine.gateCell.load() : t.playing && t.fill ? fill.cellAt (k, t.every) : -1;
 }
 
 // ---- state ------------------------------------------------------------------

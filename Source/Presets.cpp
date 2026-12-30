@@ -90,6 +90,7 @@ static int applyFill (Project& p, const Project& from)
     const auto before = f;
     f = from.fills[0];
     f.on = true;
+    f.byMidi = before.byMidi;
     f.every = juce::jmax (before.every, (f.length + 15) / 16);
     for (auto& l : f.layers) l.sound.mute = l.sound.solo = l.sound.lock = false;
     return 0;
@@ -141,7 +142,7 @@ static juce::ValueTree onlyTheFill (const Project& p)
     while (t.getNumChildren() > 0 && ! t.getChild (0).hasType ("Fill")) t.removeChild (0, nullptr);
     while (t.getNumChildren() > 1) t.removeChild (1, nullptr);
     for (auto* what : { "current", "currentFill", "swing", "master", "bpm", "followHost" }) t.removeProperty (what, nullptr);
-    for (auto* what : { "on", "every" }) t.getChild (0).removeProperty (what, nullptr);
+    for (auto* what : { "on", "every", "byMidi" }) t.getChild (0).removeProperty (what, nullptr);
     for (auto layer : t.getChild (0)) for (auto* what : { "mute", "solo", "lock", "unshuffled" }) layer.removeProperty (what, nullptr);
     return t;
 }

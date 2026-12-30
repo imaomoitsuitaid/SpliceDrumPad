@@ -1,5 +1,11 @@
 #include "PluginEditor.h"
 
+static juce::Colour kindColour (Kind k)
+{
+    static constexpr juce::uint32 c[] = { 0xffe0705f, 0xffe6a552, 0xffe8cf5c, 0xff6fc276, 0xff57c0a8, 0xff58b4d6, 0xff6c93e8, 0xff9f85e6, 0xffd879b8, 0xffb58ad8, 0xffe58a94, 0xff93a4b8, 0xff8d939e };
+    return juce::Colour (c[(int) k]);
+}
+
 namespace C
 {
     const juce::Colour bg { 0xff17191d }, panel { 0xff23272e }, panelHi { 0xff2f353f }, accent { 0xff5fb3a1 }, warm { 0xffd9a25f },
@@ -1576,7 +1582,7 @@ void SpliceDrumPadEditor::showFill (bool on)
     for (auto* b : barButtons) b->setVisible (! on);
     midiChip.text = on ? "Drums + fill" : "MIDI";    midiChip.sub = on ? "WAV up to the bar line" : "drag to this track";
     wavChip.text = on ? "Fill" : "WAV";              wavChip.sub = on ? "WAV of the fill" : "all in one file";
-    stemsChip.text = on ? "Fill x layers" : "WAV x lanes";  stemsChip.sub = proc.reaper.available() ? "tracks with single hits" : on ? "one file per layer" : "one file per lane";
+    stemsChip.text = on ? "Fill x layers" : "WAV x lanes";  stemsChip.sub = proc.reaper.available() ? "your samples, hit by hit" : on ? "one file per layer" : "one file per lane";
     midiChip.setTooltip (on ? "The pattern for as many bars as chosen under \"every\", with the fill at its end. Files are kept in Documents/Splice Drum Pad."
                             : "Drop it on the track with this plug-in: the item then plays the sounds. Files are kept in Documents/Splice Drum Pad.");
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) c->repaint();

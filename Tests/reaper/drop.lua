@@ -22,6 +22,22 @@ local function enc(s)
     if #x < 6 then return '' end local c = 0 for i = 1, 6 do c = c + (x:sub(i, i) == '1' and 2^(6-i) or 0) end c = math.floor(c) return b:sub(c+1, c+1) end) .. ({ '', '==', '=' })[#s % 3 + 1])
 end
 
+local function backwards(take) local ok, _, _, rev = r.PCM_Source_GetSectionInfo(r.GetMediaItemTake_Source(take)) return ok and rev end
+local function file(take)
+  local s = r.GetMediaItemTake_Source(take)
+  while r.GetMediaSourceParent(s) do s = r.GetMediaSourceParent(s) end
+  return r.GetMediaSourceFileName(s):match("[^/\\]+$")
+end
+-- the whole project as a 16 bit WAV, only this track (nil: all but the plug-in)
+local function render(name, only)
+  for t = 0, r.CountTracks(0) - 1 do r.SetMediaTrackInfo_Value(r.GetTrack(0, t), "B_MUTE", t == only and 0 or 1) end
+  r.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true) r.GetSetProjectInfo_String(0, "RENDER_PATTERN", name, true) r.GetSetProjectInfo_String(0, "RENDER_FORMAT", "ZXZhdxAAAQ==", true)
+  r.GetSetProjectInfo(0, "RENDER_SETTINGS", 0, true) r.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 0, true) r.GetSetProjectInfo(0, "RENDER_STARTPOS", 0, true) r.GetSetProjectInfo(0, "RENDER_ENDPOS", 6, true)
+  r.GetSetProjectInfo(0, "RENDER_CHANNELS", 2, true) r.GetSetProjectInfo(0, "RENDER_SRATE", 44100, true)
+  r.Main_OnCommand(42230, 0) wait(1)
+  for t = 0, r.CountTracks(0) - 1 do r.SetMediaTrackInfo_Value(r.GetTrack(0, t), "B_MUTE", 0) end
+end
+
 local function tracks()
   local out = {}
   for t = 0, r.CountTracks(0) - 1 do
@@ -33,7 +49,7 @@ local function tracks()
       local take = r.GetActiveTake(item)
       local at, len = r.GetMediaItemInfo_Value(item, "D_POSITION"), r.GetMediaItemInfo_Value(item, "D_LENGTH")
       first = first or at
-      line[#line+1] = string.format("%.3f+%.3f@%.3f v%.2f", at - first, len, r.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), r.GetMediaItemInfo_Value(item, "D_VOL"))
+      line[#line+1] = string.format("%.3f+%.3f@%.3f v%.2f x%.3f%s %s", at - first, len, r.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"), r.GetMediaItemInfo_Value(item, "D_VOL"), r.GetMediaItemTakeInfo_Value(take, "D_PLAYRATE"), backwards(take) and " back" or "", file(take))
     end
     out[#out+1] = { name = name, first = first, items = line, text = name .. ": " .. table.concat(line, ", ") }
     say("       " .. t + 1 .. " " .. out[#out].text .. "   first " .. tostring(first))
@@ -73,9 +89,10 @@ local function go()
   check(#t == 4 and t[2].name == "Kick" and t[3].name == "Snare" and t[4].name == "Top loop", "a new track per lane")
   if #t == 4 then
     -- 120 bpm: a 16th is 0.125 s
-    check(#t[2].items == 4 and t[2].items[2]:find("^0%.500%+0%.200@0%.000 v1%.00$") ~= nil and t[2].items[4]:find("^1%.500") ~= nil, "kick: 4 single hits in time")
-    check(#t[3].items == 3 and t[3].items[2]:find("^1%.000%+0%.063@0%.000 v0%.50$") ~= nil and t[3].items[3]:find("^1%.063%+0%.150") ~= nil, "snare: a roll is two items, strength is the volume of the item")
-    check(#t[4].items == 2 and t[4].items[1]:find("^0%.000%+1%.000@0%.000") ~= nil and t[4].items[2]:find("^1%.125%+0%.875@1%.125") ~= nil, "loop: cut where a step is off")
+    check(#t[2].items == 4 and t[2].items[2]:find("^0%.500%+0%.200@0%.000 v1%.00 x1%.000 kick%.wav$") ~= nil and t[2].items[4]:find("^1%.500") ~= nil, "kick: 4 single hits in time")
+    check(#t[3].items == 3 and t[3].items[2]:find("^1%.000%+0%.063@0%.000 v0%.50 x2%.000 snare%.wav$") ~= nil and t[3].items[3]:find("^1%.063%+0%.075") ~= nil, "snare: a roll is two items, strength is the volume of the item, an octave up is twice the speed")
+    check(math.abs(r.GetMediaTrackInfo_Value(r.GetTrack(0, 2), "D_VOL") - 0.501) < 0.002 and r.GetMediaTrackInfo_Value(r.GetTrack(0, 2), "I_CUSTOMCOLOR") == 0, "volume of the lane is on the track, no colours")
+    check(#t[4].items == 2 and t[4].items[1]:find("^0%.000%+1%.000@0%.000") ~= nil and t[4].items[2]:find("^1%.125%+0%.875@1%.350 v1%.00 x1%.200 top loop 100%.wav$") ~= nil, "loop: cut where a step is off, stretched, straight from the sample")
     check(math.abs(t[3].first - t[2].first - 0.5) < 0.0005 and math.abs(t[4].first - t[2].first) < 0.0005, "all tracks start together")
     local grid = r.SnapToGrid(0, t[2].first)
     check(t[2].first > 0.1 and math.abs(grid - t[2].first) < 0.0005, "at the mouse, on the grid: " .. string.format("%.3f", t[2].first))
@@ -83,13 +100,15 @@ local function go()
     check(loud[2] > 0.1 and loud[3] > 0.1 and loud[4] > 0.1, "the new tracks sound")
     check(heard(t[2].first, 0.35)[1] < 0.001, "the plug-in is quiet meanwhile, so nothing sounds twice")      -- before its fill, which stays on, at the last beat
   end
+  if #t == 4 then render("loop", 3) end
   if #t > 1 then r.Main_OnCommand(40029, 0) wait(0.5) end
   check(r.CountTracks(0) == 1, "one undo takes it all back")
   say("       editor still open after the undo: " .. tostring(r.TrackFX_GetOpen(r.GetTrack(0, 0), 0)))
   r.TrackFX_Show(r.GetTrack(0, 0), 0, 3) wait(2)
   signal("drag2") waitFor("dropped2")
   t = tracks()
-  check(#t == 2 and t[2].name == "Fill 1" and #t[2].items == 3, "the fill arrives as single cuts")
+  check(#t == 2 and t[2].name == "Fill 1" and #t[2].items == 3 and t[2].items[3]:find(" back top loop 100%.wav$") ~= nil, "the fill arrives as single cuts, the last one backwards")
+  if #t == 2 then render("fill", 1) end
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

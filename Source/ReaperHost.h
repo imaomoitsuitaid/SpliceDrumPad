@@ -8,18 +8,20 @@
 // ============================================================================
 struct ReaperTrackItems
 {
-    struct Item { double qn, seconds, offset; float gain; juce::File file; bool loop, cut; };   // qn from the drop; offset into the file; cut = ends before the sound does
+    // The user's own sample file, played from offset (seconds into the file) at a rate. reversed: that stretch of the file backwards.
+    struct Item
+    {
+        double qn, seconds;                                     // from the drop; length in the project
+        juce::File file;
+        double offset, rate;
+        float pitch, gain;                                      // pitch: semitones on top of the rate, for loops, which keep their pitch
+        bool loop, reversed, fadeIn;
+        double fadeOut;                                         // seconds
+    };
     juce::String name;
-    juce::Colour colour;
+    float gain, pan;
     std::vector<Item> items;
 };
-
-// The same colours as in the editor
-inline juce::Colour kindColour (Kind k)
-{
-    static constexpr juce::uint32 c[] = { 0xffe0705f, 0xffe6a552, 0xffe8cf5c, 0xff6fc276, 0xff57c0a8, 0xff58b4d6, 0xff6c93e8, 0xff9f85e6, 0xffd879b8, 0xffb58ad8, 0xffe58a94, 0xff93a4b8, 0xff8d939e };
-    return juce::Colour (c[(int) k]);
-}
 
 class ReaperHost : public juce::VST3ClientExtensions
 {

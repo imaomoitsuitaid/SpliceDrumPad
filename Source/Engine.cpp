@@ -332,7 +332,6 @@ void Engine::previewLane (const Snapshot& s, int lane, int cell)
     else playShot (s, lane, 1.0f, 0);
 }
 
-void Engine::playOnce (const Snapshot& s, int slot, bool back) { playShot (s, slot, 1.0f, 0, back); }
 
 void Engine::fadeAll()
 {
@@ -614,38 +613,6 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, bool ofFill)
         if (c.seconds > 0.0005) out.push_back (c);
     }
     return out;
-}
-
-bool renderSound (const Snapshot& s, int slot, bool back, double sampleRate, juce::AudioBuffer<float>& out)
-{
-    const auto& l = s.project.at (slot);
-    const float master = juce::Decibels::decibelsToGain (s.project.master, -60.0f);
-    if (l.loop)
-    {
-        const auto& loop = s.loops[(size_t) slot];
-        if (loop == nullptr) return false;
-        out.makeCopyOf (loop->audio);
-        if (back) out.reverse (0, out.getNumSamples());
-        float left, right;
-        setPan (l.volume, l.pan, master, left, right);
-        out.applyGain (0, 0, out.getNumSamples(), left);
-        out.applyGain (1, 0, out.getNumSamples(), right);
-        return true;
-    }
-    const int n = (int) std::ceil (shotSeconds (s, slot) * sampleRate);
-    if (n < 2) return false;
-    out.setSize (2, n);
-    out.clear();
-    Engine e;
-    e.prepare (sampleRate);
-    e.playOnce (s, slot, back);
-    for (int i = 0; i < n; i += 512)
-    {
-        juce::AudioBuffer<float> part (out.getArrayOfWritePointers(), 2, i, juce::jmin (512, n - i));
-        e.process (part, part.getNumSamples(), s, {});
-    }
-    out.applyGain (master);
-    return true;
 }
 
 bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sampleRate)

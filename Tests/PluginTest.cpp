@@ -247,18 +247,40 @@ int main (int argc, char** argv)
         check (a.getMagnitude (0, a.getNumSamples()) == 0.0f, "a layer can be muted");
         p.edit ([] (Project& q) { q.at (firstLayer).mute = false; });
         // the same as single items, mixed the way a DAW would
-        auto mixItems = [&] (bool ofFill, int length)
+        bool fromPacks = true;
+        auto mixItems = [&] (bool ofFill, int length, double tempo = 176.0)
         {
+            const double bpm = tempo, st = 15.0 / tempo * sr;
             juce::AudioBuffer<float> mix (2, juce::roundToInt (length * st));
             mix.clear();
             for (auto& t : p.exportItems (ofFill)) for (auto& it : t.items)
             {
-                std::unique_ptr<juce::AudioFormatReader> rd (lib.formats.createReaderFor (it.file));
-                juce::AudioBuffer<float> src (2, (int) rd->lengthInSamples);
-                rd->read (&src, 0, src.getNumSamples(), 0, true, true);
-                const int from = juce::roundToInt (it.qn * 4 * st), n = juce::roundToInt (it.seconds * sr), off = juce::roundToInt (it.offset * sr);
+                const auto smp = loadSample (lib.formats, it.file);
+                fromPacks = fromPacks && it.file.isAChildOf (root);
+                const double dur = smp->audio.getNumSamples() / smp->rate;
+                juce::AudioBuffer<float> src;               // the file as the DAW plays it: changed speed, or stretched
+                if (it.loop) src = stretchLoop (*smp, juce::roundToInt (dur / it.rate * bpm / 15.0), bpm, sr, it.pitch, false)->audio;
+                else
+                {
+                    const double inc = it.rate * smp->rate / sr;
+                    src.setSize (2, (int) ((smp->audio.getNumSamples() - 1) / inc));
+                    for (int c = 0; c < 2; ++c) for (int k = 0; k < src.getNumSamples(); ++k)
+                    {
+                        const double x = k * inc; const int at = (int) x; const float fr = (float) (x - at);
+                        src.setSample (c, k, smp->audio.getSample (c, at) * (1 - fr) + smp->audio.getSample (c, juce::jmin (at + 1, smp->audio.getNumSamples() - 1)) * fr);
+                    }
+                }
+                const int from = juce::roundToInt (it.qn * 4 * st), n = juce::roundToInt (it.seconds * sr), off = juce::roundToInt (it.offset / it.rate * sr);
                 for (int k = 0; k < n && from + k < mix.getNumSamples(); ++k)
-                    for (int c = 0; c < 2; ++c) if (it.loop || off + k < src.getNumSamples()) mix.addSample (c, from + k, src.getSample (c, (off + k) % src.getNumSamples()) * it.gain * (it.loop ? juce::jmin (1.0f, (float) k / (0.0015f * (float) sr)) : 1.0f));
+                {
+                    const int at = it.reversed ? off + n - 1 - k : off + k;
+                    float down = it.fadeOut > 0 ? (float) juce::jlimit (0.0, 1.0, (it.seconds - k / sr) / it.fadeOut) : 1.0f;
+                    down *= down * (3.0f - 2.0f * down);
+                    if (it.loop || at < src.getNumSamples())
+                        for (int c = 0; c < 2; ++c)
+                            mix.addSample (c, from + k, src.getSample (c, at % src.getNumSamples()) * it.gain * t.gain * juce::jmin (1.0f, c == 0 ? 1.0f - t.pan : 1.0f + t.pan)
+                                                          * (it.fadeIn ? juce::jmin (1.0f, (float) k / (0.0015f * (float) sr)) : 1.0f) * down);
+                }
             }
             return mix;
         };
@@ -292,13 +314,36 @@ int main (int argc, char** argv)
             for (int i : { 4, 5, 12, 20, 28 }) q.pattern().steps[1][(size_t) i] = { 100, (juce::uint8) (i == 12 ? 3 : 1) };
             q.pattern().steps[6][9] = {}; q.pattern().steps[6][20].vel = 60;
         });
-        renderPattern (*p.getSnapshot(), bpm, sr, -1, all);
-        diff = sameSound (mixItems (false, 32), all);
+        auto eachLane = [&] (double tempo)
+        {
+            float worst = 0;
+            for (int only : { 0, 1, 6 })
+            {
+                p.edit ([only] (Project& q) { for (int i : { 0, 1, 6 }) q.lanes[(size_t) i].mute = i != only; });
+                renderPattern (*p.getSnapshot(), tempo, sr, -1, all);
+                worst = juce::jmax (worst, sameSound (mixItems (false, 32, tempo), all));
+            }
+            p.edit ([] (Project& q) { for (int i : { 0, 1, 6 }) q.lanes[(size_t) i].mute = false; });
+            return worst;
+        };
+        diff = eachLane (bpm);
         {
             const auto t = p.exportItems (false);
             check (t.size() == 3 && t[0].items.size() == 8 && t[1].items.size() == 7 && t[2].items.size() == 4, "a track per lane, an item per hit, loops only cut where steps are missing or differ");
         }
-        check (diff < 0.03f, "pattern as items sounds the same (level differs by at most " + juce::String (diff, 3) + ")");
+        check (diff < 0.04f, "pattern as items sounds the same (level differs by at most " + juce::String (diff, 3) + ")");
+        // backwards, from the middle, louder
+        p.edit ([] (Project& q)
+        {
+            q.lanes[1].reverse = true; q.lanes[1].length = secondsToLength (0.1); q.lanes[1].start = 0.1f; q.lanes[1].pan = -0.5f; q.master = -2.0f;
+            q.lanes[6].reverse = true; q.lanes[6].start = 0.25f; q.lanes[6].volume = 2.0f;
+        });
+        p.setTempo (150.0);                                     // the tempo of the loop: a loop that is turned round before it is stretched differs a little
+        diff = eachLane (150.0);
+        p.setTempo (bpm);
+        check (diff < 0.05f, "the same with reversed sounds (level differs by at most " + juce::String (diff, 3) + ")");
+        check (fromPacks, "the items play the sample files themselves");
+        p.edit ([] (Project& q) { q.master = 0; for (int i : { 1, 6 }) { auto& l = q.lanes[(size_t) i]; l.reverse = false; l.start = 0; l.volume = 0; l.pan = 0; } });
         p.edit ([] (Project& q) { q.swing = 0; q.lanes[1].path.clear(); q.lanes[6].path.clear(); q.fill().layers[0].cuts = plainCuts (true, 16, 8); });
         // the pattern as MIDI in the track
         p.edit ([] (Project& q) { q.followHost = false; q.at (firstLayer + 1).mute = true; });

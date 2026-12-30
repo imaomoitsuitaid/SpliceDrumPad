@@ -63,7 +63,7 @@ public:
     juce::File exportFill();
     juce::File exportPhrase();                                  // the drums up to the bar line, with the fill
     juce::StringArray exportLayers();
-    // For REAPER: one track per lane (or layer of the fill), one item per hit. Writes one file per sound.
+    // For REAPER: one track per lane (or layer of the fill), one item per hit, straight from the sample files.
     std::vector<ReaperTrackItems> exportItems (bool ofFill);
 
     ReaperHost reaper;

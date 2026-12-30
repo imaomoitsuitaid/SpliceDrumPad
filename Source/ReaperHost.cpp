@@ -53,7 +53,6 @@ struct ReaperHost::Functions
     double (*GetMediaTrackInfo_Value) (void*, const char*);
     bool   (*SetMediaTrackInfo_Value) (void*, const char*, double);
     bool   (*GetSetMediaTrackInfo_String) (void*, const char*, char*, bool);
-    int    (*ColorToNative) (int, int, int);
     void*  (*AddMediaItemToTrack) (void*);
     bool   (*SetMediaItemInfo_Value) (void*, const char*, double);
     void*  (*AddTakeToMediaItem) (void*);
@@ -85,7 +84,7 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     #define SDP_GET(name) all = (*(void**) &f->name = reaper->getReaperApi (#name)) != nullptr && all;
     SDP_GET (GetMainHwnd) SDP_GET (GetMousePosition) SDP_GET (GetThingFromPoint) SDP_GET (GetSet_ArrangeView2) SDP_GET (SnapToGrid) SDP_GET (GetToggleCommandState)
     SDP_GET (GetCursorPosition) SDP_GET (CountTracks) SDP_GET (InsertTrackAtIndex) SDP_GET (GetTrack) SDP_GET (GetMediaTrackInfo_Value)
-    SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (ColorToNative) SDP_GET (AddMediaItemToTrack)
+    SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (AddMediaItemToTrack)
     SDP_GET (SetMediaItemInfo_Value) SDP_GET (AddTakeToMediaItem) SDP_GET (PCM_Source_CreateFromFile) SDP_GET (SetMediaItemTake_Source)
     SDP_GET (SetMediaItemTakeInfo_Value) SDP_GET (GetSetMediaItemTakeInfo_String) SDP_GET (TimeMap2_timeToQN) SDP_GET (TimeMap2_QNToTime)
     SDP_GET (SelectAllMediaItems) SDP_GET (Undo_OnStateChange2) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
@@ -133,6 +132,7 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
     f->Undo_OnStateChange2 (nullptr, "Splice Drum Pad: edit");      // what undoing the drop goes back to: the plug-in as it is now
     f->Undo_BeginBlock2 (nullptr);
     f->SelectAllMediaItems (nullptr, false);
+    std::vector<void*> forwards, backwards;
     for (auto& t : tracks)
     {
         f->InsertTrackAtIndex (index, true);
@@ -140,7 +140,8 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
         if (track == nullptr) continue;
         std::string name = t.name.toStdString();
         f->GetSetMediaTrackInfo_String (track, "P_NAME", name.data(), true);
-        f->SetMediaTrackInfo_Value (track, "I_CUSTOMCOLOR", f->ColorToNative (t.colour.getRed(), t.colour.getGreen(), t.colour.getBlue()) | 0x1000000);
+        f->SetMediaTrackInfo_Value (track, "D_VOL", t.gain);
+        f->SetMediaTrackInfo_Value (track, "D_PAN", t.pan);
         for (auto& i : t.items)
         {
             auto* source = f->PCM_Source_CreateFromFile (i.file.getFullPathName().toRawUTF8());
@@ -150,17 +151,27 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
             f->SetMediaItemTake_Source (take, source);
             std::string label = i.file.getFileNameWithoutExtension().toStdString();
             f->GetSetMediaItemTakeInfo_String (take, "P_NAME", label.data(), true);
+            f->SetMediaItemTakeInfo_Value (take, "D_PLAYRATE", i.rate);
+            f->SetMediaItemTakeInfo_Value (take, "B_PPITCH", i.loop ? 1 : 0);
+            f->SetMediaItemTakeInfo_Value (take, "D_PITCH", i.pitch);
             f->SetMediaItemTakeInfo_Value (take, "D_STARTOFFS", i.offset);
             f->SetMediaItemInfo_Value (item, "D_POSITION", f->TimeMap2_QNToTime (nullptr, qn + i.qn));
             f->SetMediaItemInfo_Value (item, "D_LENGTH", i.seconds);
             f->SetMediaItemInfo_Value (item, "D_VOL", i.gain);
             f->SetMediaItemInfo_Value (item, "B_LOOPSRC", i.loop ? 1 : 0);
-            f->SetMediaItemInfo_Value (item, "D_FADEINLEN", i.loop ? 0.0015 : 0.0);
-            f->SetMediaItemInfo_Value (item, "D_FADEOUTLEN", i.cut ? juce::jmin (0.003, i.seconds * 0.5) : 0.0);
-            f->SetMediaItemInfo_Value (item, "B_UISEL", 1);
+            f->SetMediaItemInfo_Value (item, "D_FADEINLEN", i.fadeIn ? 0.0015 : 0.0);
+            f->SetMediaItemInfo_Value (item, "D_FADEOUTLEN", i.fadeOut);
+            f->SetMediaItemInfo_Value (item, "C_FADEOUTSHAPE", 5);     // slow start and end, like in the plug-in
+            (i.reversed ? backwards : forwards).push_back (item);
             ++made;
         }
     }
+    if (! backwards.empty())
+    {
+        for (auto* item : backwards) f->SetMediaItemInfo_Value (item, "B_UISEL", 1);
+        f->Main_OnCommand (41051, 0);                           // Item properties: Toggle take reverse
+    }
+    for (auto* item : forwards) f->SetMediaItemInfo_Value (item, "B_UISEL", 1);
     if (made > 0 && alsoInThisStep) alsoInThisStep();
     f->Undo_EndBlock2 (nullptr, undoName.toRawUTF8(), -1);
     f->PreventUIRefresh (-1);

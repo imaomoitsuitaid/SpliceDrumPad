@@ -54,7 +54,6 @@ public:
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
     void previewLane (const Snapshot&, int slot, int cell = -1); // audio thread; cell: only this part of a fill
-    void playOnce (const Snapshot&, int slot, bool back);       // a one-shot at full strength
     void fadeAll();
     std::array<std::atomic<int>, maxSlots> hitCounter {};       // for the lights in the editor
 
@@ -89,9 +88,7 @@ bool renderPattern (const Snapshot&, double bpm, double sampleRate, int onlyLane
 bool renderFill (const Snapshot&, double bpm, double sampleRate, int onlyLayer, juce::AudioBuffer<float>& out);   // -1 = all layers
 bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBuffer<float>& out);                // the pattern up to and including the fill
 // Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
-struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut; };       // offset: seconds into what renderSound() gives
+struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
 std::vector<Clip> collectClips (const Snapshot&, double bpm, bool ofFill);
-// One lane or layer at full strength with all its settings: a one-shot, or the whole loop once
-bool renderSound (const Snapshot&, int slot, bool back, double sampleRate, juce::AudioBuffer<float>& out);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

@@ -475,27 +475,57 @@ std::vector<ReaperTrackItems> SpliceDrumPadProcessor::exportItems (bool ofFill)
     std::vector<ReaperTrackItems> out;
     const auto snap = current;
     const auto clips = collectClips (*snap, lastBpm, ofFill);
-    const auto base = ofFill ? "Fill " + juce::String (proj.currentFill + 1) + " " + dated (lastBpm) : exportName ({});
     for (int slot = 0; slot < maxSlots; ++slot)
     {
-        if (! snap->project.has (slot)) continue;
+        const auto& smp = snap->samples[(size_t) slot];
+        if (! snap->project.has (slot) || smp == nullptr) continue;
         const auto& l = snap->project.at (slot);
-        ReaperTrackItems t;
-        t.name = isLayer (slot) ? "Fill " + juce::String (slot - firstLayer + 1) : juce::String (kindName (l.kind));
-        t.colour = kindColour (l.kind);
-        juce::File files[2];
+        ReaperTrackItems t { isLayer (slot) ? "Fill " + juce::String (slot - firstLayer + 1) : juce::String (kindName (l.kind)),
+                             juce::Decibels::decibelsToGain (l.volume + snap->project.master, -60.0f), l.pan, {} };
+        const double fileSeconds = smp->audio.getNumSamples() / smp->rate;
         for (auto& c : clips)
         {
             if (c.slot != slot) continue;
-            auto& f = files[c.back ? 1 : 0];
-            if (f == juce::File())
+            ReaperTrackItems::Item i { c.ppq, c.seconds, juce::File (l.path), 0.0, 1.0, 0.0f, c.gain, c.loop, l.reverse != c.back, true, c.cut ? juce::jmin (0.003, c.seconds * 0.5) : 0.0 };
+            if (! c.loop)
             {
-                juce::AudioBuffer<float> b;
-                if (! renderSound (*snap, slot, c.back, sr, b)) continue;
-                f = exportFolder().getChildFile (base + " " + juce::String (isLayer (slot) ? slot - firstLayer + 1 : slot + 1).paddedLeft ('0', 2) + " " + kindName (l.kind) + (c.back ? " backwards" : "") + ".wav");
-                if (! writeWav (f, b, sr)) { f = juce::File(); continue; }
+                i.rate = std::pow (2.0, l.pitch / 12.0);
+                i.offset = l.start * fileSeconds;
+                const double rest = (fileSeconds - i.offset) / i.rate, full = juce::jmin (rest, lengthToSeconds (l.length));
+                if (i.reversed) i.offset = juce::jmax (0.0, i.offset + (full - c.seconds) * i.rate);
+                // a shortened sound fades over its last 60 %, as in Engine::render
+                // (cut off by the next hit before it is half way down: no slow fade)
+                const bool fades = (full < rest - 0.0001 || i.reversed) && c.seconds > full * 0.7;
+                i.fadeOut = juce::jmax (juce::jmin (0.003, c.seconds * 0.5), fades ? c.seconds - full * 0.4 : 0.0);
+                i.fadeIn = l.start > 0.0f || i.reversed;
+                t.items.push_back (i);
+                continue;
             }
-            t.items.push_back ({ c.ppq, c.seconds, c.offset, c.gain, f, c.loop, c.cut });
+            const double total = snap->loops[(size_t) slot]->steps * 15.0 / lastBpm;
+            i.rate = fileSeconds / total;
+            if (std::abs (i.rate - 1.0) < 0.0005) i.rate = 1.0;
+            i.pitch = l.pitch;
+            double at = c.offset;                               // where it starts in the loop as the file has it, at the tempo of the project
+            if (c.back)    at = total - at - c.seconds;
+            if (l.reverse) at = total - at - c.seconds;
+            at = std::fmod (at + 4.0 * total, total);
+            if (total - at < 1.0e-6) at = 0.0;
+            // backwards over the start of the file: one item up to it, the next from the end of the file
+            double left = c.seconds, done = 0.0;
+            while (i.reversed && left > 1.0e-6)
+            {
+                double end = std::fmod (at + left, total);
+                if (end < 1.0e-6) end = total;
+                i.seconds = juce::jmin (left, end);
+                i.fadeOut = juce::jmin (0.003, i.seconds * 0.5);
+                i.offset = (end - i.seconds) * i.rate;
+                i.qn = c.ppq + done * lastBpm / 60.0;
+                t.items.push_back (i);
+                left -= i.seconds; done += i.seconds;
+            }
+            if (i.reversed) continue;
+            i.offset = at * i.rate;
+            t.items.push_back (i);
         }
         if (! t.items.empty()) out.push_back (std::move (t));
     }

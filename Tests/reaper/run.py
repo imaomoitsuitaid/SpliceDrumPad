@@ -53,12 +53,12 @@ def sound(name, seconds, hits, decay):
     return f
 kick = sound("kick.wav", .2, [0], .05)
 snare = sound("snare.wav", .15, [0], .05)
-loop = sound("top loop 120.wav", 2, [i * .125 for i in range(16)], .1)
+loop = sound("top loop 100.wav", 2.4, [i * .15 for i in range(16)], .03)      # has to be stretched to 120
 def steps(on): return "".join("%02x%x" % on[i] if i in on else "001" for i in range(64))
 def cuts(on): return "".join("%02x%x%x%03x" % on[i] if i in on else "0010000" for i in range(32))
 lane = '<Lane kind="{}" path="{}" loop="{}" length="1"/>'
 (work / "state.xml").write_text('<?xml version="1.0" encoding="UTF-8"?> <SpliceDrumPad version="1" bpm="120" followHost="1">'
-    + lane.format("Kick", kick, 0) + lane.format("Snare", snare, 0) + lane.format("Top loop", loop, 1)
+    + lane.format("Kick", kick, 0) + lane.format("Snare", snare, 0).replace("/>", ' pitch="12" volume="-6"/>') + lane.format("Top loop", loop, 1)
     + '<Pattern bars="1" lane0="%s" lane1="%s" lane2="%s"/>' % (steps({0: (127, 1), 4: (127, 1), 8: (127, 1), 12: (127, 1)}), steps({4: (127, 1), 12: (64, 2)}), steps({i: (127, 1) for i in range(16) if i != 8}))
     + '<Fill on="1" stopDrums="1" every="1" length="4"><Layer kind="Fill" path="%s" loop="1" length="1" cuts="%s"/></Fill></SpliceDrumPad>' % (loop, cuts({28: (127, 1, 0, 0), 29: (127, 1, 0, 0), 30: (127, 1, 1, 5)})), encoding="utf-8")
 
@@ -114,4 +114,25 @@ shot("end.png")
 if p.poll() is None: p.kill()
 result = (work / "drop.log").read_text() if (work / "drop.log").exists() else "no drop.log"
 print(result)
-sys.exit(0 if "ALL PASSED" in result else 1)
+
+# what REAPER plays, rendered: where the loud and the quiet ends of the hits are
+def level(name, a, b):
+    with wave.open(str(work / name)) as w:
+        ch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        w.setpos(int(a * rate)); d = w.readframes(int((b - a) * rate))
+    assert width == 2
+    v = struct.unpack("<%dh" % (len(d) // 2), d)
+    return (sum(x * x for x in v) / max(1, len(v))) ** .5 / 32768
+good = True
+def check(c, s):
+    global good
+    print("[OK]  " if c else "[FAIL]", s); good = good and c
+try:
+    ends = [(round(level("loop.wav", 3 + i * .125 + .005, 3 + i * .125 + .035), 3), round(level("loop.wav", 3 + i * .125 + .085, 3 + i * .125 + .115), 3)) for i in range(16)]
+    print("      ", ends)
+    check(all(a > .1 and a > 3 * b for i, (a, b) in enumerate(ends) if i != 8) and ends[8][0] < .001, "the loop at the tempo of the project, every hit on its step")
+    cells = [(round(level("fill.wav", 3 + i * .125 + .005, 3 + i * .125 + .035), 3), round(level("fill.wav", 3 + i * .125 + .09, 3 + i * .125 + .12), 3)) for i in range(3)]
+    print("      ", cells)
+    check(all(a > .1 and a > 3 * b for a, b in cells[:2]) and cells[2][1] > .1 and cells[2][1] > 3 * cells[2][0], "the third cut of the fill plays backwards")
+except Exception as e: check(False, "rendered sound: " + repr(e))
+sys.exit(0 if "ALL PASSED" in result and good else 1)

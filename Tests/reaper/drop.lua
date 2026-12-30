@@ -156,7 +156,8 @@ local function go()
   local function first(from, sec)              -- when the plug-in is first heard, seconds of the project
     r.SetEditCurPos(from, false, false) r.OnPlayButton()
     local e, at = r.time_precise() + sec, nil
-    while r.time_precise() < e do if not at and r.Track_GetPeakInfo(r.GetTrack(0, 0), 0) > 0.02 then at = r.GetPlayPosition() end coroutine.yield() end
+    while r.time_precise() < e do local now = r.GetPlayPosition()   -- (the meter still shows the last playback for a moment)
+      if not at and now > from + 0.08 and r.Track_GetPeakInfo(r.GetTrack(0, 0), 0) > 0.02 then at = now end coroutine.yield() end
     r.OnStopButton() wait(0.3) say("       from " .. from .. ": first heard " .. tostring(at)) return at
   end
   local a = first(1, 2)

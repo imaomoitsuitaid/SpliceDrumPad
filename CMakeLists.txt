@@ -76,6 +76,9 @@ if(SDP_BUILD_TESTS)
     target_include_directories(PluginTest PRIVATE Source $<TARGET_PROPERTY:SpliceDrumPad,INCLUDE_DIRECTORIES>)
     target_compile_definitions(PluginTest PRIVATE $<TARGET_PROPERTY:SpliceDrumPad,COMPILE_DEFINITIONS>)
     target_link_libraries(PluginTest PRIVATE SpliceDrumPad)
+    if(MSVC)
+        target_link_options(PluginTest PRIVATE /STACK:16777216)    # one long function with whole projects in it; the default is 1 MB
+    endif()
 
     juce_add_console_app(HostTest PRODUCT_NAME "HostTest")
     target_sources(HostTest PRIVATE Tests/HostTest.cpp)

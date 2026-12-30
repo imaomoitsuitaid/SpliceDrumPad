@@ -102,7 +102,7 @@ jobs:
         shell: pwsh
         run: |
           & build-test\PluginTest_artefacts\Release\PluginTest.exe work screenshot.png
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($LASTEXITCODE -ne 0) { "PluginTest: exit code {0:X8}" -f $LASTEXITCODE; exit 1 }
           & build-test\HostTest_artefacts\Release\HostTest.exe "build-test\SpliceDrumPad_artefacts\Release\VST3\Splice Drum Pad.vst3"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4

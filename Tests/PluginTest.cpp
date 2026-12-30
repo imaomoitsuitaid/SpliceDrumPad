@@ -150,6 +150,7 @@ static void testNames()
 
 int main (int argc, char** argv)
 {
+    std::setvbuf (stdout, nullptr, _IONBF, 0);                  // nothing is lost if it crashes
     juce::ScopedJuceInitialiser_GUI init;
     const juce::File work = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "test-work");
     work.deleteRecursively();

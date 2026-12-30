@@ -91,13 +91,11 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
 {
     if (isCorner (slot))
     {
-        const bool first = proj.corners[(size_t) cornerOf (slot)].empty();
         edit ([&] (Project& p)
         {
             putSample (p, slot, s);
             p.at (slot).kind = s.kind;
             p.at (slot).loop = false;
-            if (first) p.corners[(size_t) cornerOf (slot)].on = true;
         }, ownUndoStep ? "" : "layer");
         return;
     }
@@ -127,11 +125,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
     {
         auto& f = p.fill();
         const int steps = phraseSteps (slot);
-        if (first)
-        {
-            f.on = true;
-            if (p.at (slot).loop) { f.length = 4; while (f.length < juce::jmin (steps, fillCells, f.every * 16)) f.length *= 2; }
-        }
+        if (first && p.at (slot).loop) { f.length = 4; while (f.length < juce::jmin (steps, fillCells, f.every * 16)) f.length *= 2; }
         const auto uncut = plainCuts (p.at (slot).loop, steps, f.length);
         if (plain) { f.layers[i].cuts = uncut; f.layers[i].unshuffled.clear(); }
         else if (plainOrder) f.layers[i].unshuffled.assign (uncut.begin(), uncut.end());
@@ -187,7 +181,7 @@ int SpliceDrumPadProcessor::copyLayerTo (int layer, int otherFill)
     {
         const auto& from = p.fill();
         auto& f = p.fills[(size_t) otherFill];
-        if (f.empty()) { f.length = from.length; f.every = juce::jmax (f.every, (f.length + 15) / 16); f.on = true; }
+        if (f.empty()) { f.length = from.length; f.every = juce::jmax (f.every, (f.length + 15) / 16); }
         f.layers[(size_t) at] = from.layers[(size_t) layer];
     });
     return at;
@@ -242,6 +236,16 @@ int SpliceDrumPadProcessor::addRandom (int page, bool favouritesOnly, bool dryOn
     setLaneSample (slot, pick, false);
     endGroup();
     return slot;
+}
+
+void SpliceDrumPadProcessor::soundsOnly (int page)
+{
+    edit ([=] (Project& p)
+    {
+        bool already = p.sounds[(size_t) page];
+        for (int i = 0; i < numPages; ++i) already = already && (i == page || ! p.sounds[(size_t) i]);
+        for (int i = 0; i < numPages; ++i) p.sounds[(size_t) i] = already || i == page;
+    });
 }
 
 bool SpliceDrumPadProcessor::clear (int page, bool all)
@@ -536,24 +540,41 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const auto& fill = s->project.fill();
     const auto& corners = s->project.corners;
     const bool free = freeRun && ! playing;
-    const int only = free ? freeOnly.load() : 0, page = isNonRealtime() ? 0 : only > 0 ? only : onScreen.load();     // 0: all of it sounds
-    Engine::Transport t { false, ppq, bpm, s->project.followHost, fill.on && page <= 1, page == 0 };
-    for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = corners[(size_t) c].plays() && (page == 0 || page == c + 2);
-    bool byFill = fill.on;
-    for (auto& c : corners) byFill = byFill || (c.plays() && c.withFill);
-    t.playing = playing && (s->project.followHost || fill.on || corners[0].plays() || corners[1].plays());
+    const auto& sounds = s->project.sounds;
+    int only = 0;                                               // the one page that is heard, 0 = the drums or several
+    if (free)
+    {
+        int n = 0;
+        for (int i = 0; i < numPages; ++i) if (s->project.plays (i)) { only = i; ++n; }
+        if (n != 1) only = 0;
+    }
+    freeOnly = only;
+    Engine::Transport t { false, ppq, bpm, s->project.followHost, sounds[1], sounds[0] };
+    for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = s->project.plays (c + 2);
+    bool byFill = sounds[1];
+    for (int c = 0; c < numCorners; ++c) byFill = byFill || (t.corners[(size_t) c] && corners[(size_t) c].withFill);
+    t.playing = playing && (s->project.followHost || sounds[1] || t.corners[0] || t.corners[1]);
     t.gate = fill.byMidi && playing && byFill;
     if (free)
     {
         // one page alone goes round, and it starts at once. Cymbals: every two bars. Risers: from the start of the longest, then a bar of rest
         const int before = only == 3 ? barsBefore (*s, bpm, 1) : 0, bars = only == 1 ? (fill.length + 15) / 16 : only == 2 ? 2 : before + 1;
-        if (! wasFree || only != wasOnly) freePpq = only == 1 ? bars * 4.0 - fill.length * 0.25 : only == 3 ? (bars - before) * 4.0 : 0.0;
+        if (only > 0 && (! wasFree || only != wasOnly)) freePpq = only == 1 ? bars * 4.0 - fill.length * 0.25 : only == 3 ? (bars - before) * 4.0 : 0.0;
+        else if (! wasFree)
+        {
+            // with others: from a bar line shortly before it
+            const int from = freeFrom;
+            const bool follows = from >= 2 && corners[(size_t) from - 2].withFill;
+            const int lead = from == 1 || from == 2 ? (fill.length + 15) / 16 + (from == 1 ? 1 : 0) : from == 3 ? barsBefore (*s, bpm, 1) : 0;
+            const int every = from == 1 || follows ? fill.every : from == 3 ? corners[1].every : 0;
+            freePpq = s->project.plays (from) ? juce::jmax (0, every - lead) * 4.0 : 0.0;
+        }
         t.playing = t.pattern = true;
         t.ppq = freePpq;
-        t.fill = only == 1 || (only == 0 && page <= 1 && fill.on && ! fill.byMidi);
+        t.fill = sounds[1];                                     // (there are no notes here, so it comes every few bars also if it waits for them)
         t.every = only == 1 ? bars : 0;
         if (only >= 2) { t.corners = {}; t.corners[(size_t) only - 2] = true; t.cornerEvery = bars; }
-        else for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = t.corners[(size_t) c] && only == 0 && ! (corners[(size_t) c].withFill && fill.byMidi);
+        else for (int c = 0; c < numCorners; ++c) t.corners[(size_t) c] = t.corners[(size_t) c] && only == 0;
         freePpq += n * bpm / 60.0 / sr;
     }
     wasFree = free;

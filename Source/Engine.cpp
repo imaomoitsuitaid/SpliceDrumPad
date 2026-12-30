@@ -491,6 +491,13 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
     if (wasPlaying && ! t.playing) fadeAll();
     if (hadDrums && ! t.drums) for (int i = 0; i < maxLanes; ++i) releaseLane (i, 0);
     hadDrums = t.drums;
+    if (hadFill && ! t.fill) for (int i = 0; i < maxLayers; ++i) releaseLane (firstLayer + i, 0);
+    hadFill = t.fill;
+    for (int c = 0; c < numCorners; ++c)
+    {
+        if (hadCorners[(size_t) c] && ! t.corners[(size_t) c]) for (int i = 0; i < maxRows; ++i) releaseLane (cornerSlot (c, i), 0);
+        hadCorners[(size_t) c] = t.corners[(size_t) c];
+    }
     if (t.playing)
     {
         // Host positions carry rounding errors; go on from our own count unless the host really jumped.

@@ -179,7 +179,7 @@ public:
 
         SpliceDrumPadEditor& ed;
         juce::OwnedArray<juce::TextButton> fills, every, lengths;
-        juce::ToggleButton on { "Play this fill" }, stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
+        juce::ToggleButton stopDrums { "Drums stop during the fill" }, byMidi { "Only on MIDI notes" };
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
         juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
         int rows() const { return ed.proc.project().fill().numLayers(); }
@@ -253,7 +253,7 @@ public:
 
         SpliceDrumPadEditor& ed;
         const int corner;
-        juce::ToggleButton on, withFill { "Right after the fill" };
+        juce::ToggleButton withFill { "Right after the fill" };
         juce::OwnedArray<juce::TextButton> every;
         juce::Label everyLabel, barsLabel;
         juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
@@ -318,8 +318,18 @@ public:
     enum class Page { sounds, soundPresets, patternPresets };
     void showPage (Page);
     PresetList* visiblePresets() { return presets.isVisible() ? &presets : patternPresets.isVisible() ? &patternPresets : fillPresets.isVisible() ? &fillPresets : nullptr; }
+    // Beside each tab: is it heard or not. The same on every page.
+    struct SoundButton : public juce::Button
+    {
+        SoundButton() : juce::Button ("sound") {}
+        std::function<void (bool only)> pressed;
+        void clicked (const juce::ModifierKeys& m) override { if (pressed) pressed (m.isPopupMenu() || m.isCtrlDown()); }
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+    };
+    std::array<SoundButton, numPages> soundButtons;
     juce::TextButton drumsTab { "Drums" }, fillTab { "Fill" }, cymbalsTab { "Cymbals" }, risersTab { "Risers" };
     juce::TextButton clearSteps { "Clear steps" }, clearAll { "Clear all" };      // the same on every page
+    juce::String nothingHeard() const;
     void clearPage (bool soundsToo);
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers
     void showFill (bool b) { showTab (b ? 1 : 0); }

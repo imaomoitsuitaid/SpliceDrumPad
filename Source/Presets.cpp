@@ -83,13 +83,12 @@ static int applyPattern (Project& p, const Project& from)
     return left;
 }
 
-// Into the fill you see. Where it plays (every n bars) stays, and it is switched on.
+// Into the fill you see. Where it plays (every n bars) stays.
 static int applyFill (Project& p, const Project& from)
 {
     auto& f = p.fill();
     const auto before = f;
     f = from.fills[0];
-    f.on = true;
     f.byMidi = before.byMidi;
     f.every = juce::jmax (before.every, (f.length + 15) / 16);
     for (auto& l : f.layers) l.sound.mute = l.sound.solo = l.sound.lock = false;

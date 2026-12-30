@@ -178,6 +178,8 @@ juce::ValueTree Project::toTree() const
     t.setProperty ("master", master, nullptr);
     t.setProperty ("bpm", bpm, nullptr);
     t.setProperty ("followHost", followHost, nullptr);
+    static const char* pages[] = { "drums", "fill", "cymbals", "risers" };
+    for (int i = 0; i < numPages; ++i) t.setProperty (juce::String ("hear_") + pages[i], sounds[(size_t) i], nullptr);
     for (auto& l : lanes)
     {
         t.appendChild (soundToTree (l, "Lane"), nullptr);
@@ -200,7 +202,6 @@ juce::ValueTree Project::toTree() const
     {
         auto& f = fills[(size_t) i];
         juce::ValueTree c ("Fill");
-        c.setProperty ("on", f.on, nullptr);
         c.setProperty ("stopDrums", f.stopDrums, nullptr);
         c.setProperty ("byMidi", f.byMidi, nullptr);
         c.setProperty ("every", f.every, nullptr);
@@ -227,7 +228,6 @@ juce::ValueTree Project::toTree() const
     for (auto& k : corners)
     {
         juce::ValueTree c (k.riser ? "Risers" : "Cymbals");
-        c.setProperty ("on", k.on, nullptr);
         c.setProperty ("withFill", k.withFill, nullptr);
         c.setProperty ("every", k.every, nullptr);
         c.setProperty ("shown", k.numRows(), nullptr);
@@ -267,7 +267,7 @@ Project Project::fromTree (const juce::ValueTree& t)
         if (! riser) for (int b = 0; b < 4; ++b) a.steps[(size_t) b * 4] = (juce::uint8) juce::jlimit (0, 127, (int) y["beat" + juce::String (b + 1)]);
         for (auto& r : k.rows) if (r.sound.path == a.sound.path && r.steps == a.steps) return;
         if (! inUse) a.sound.mute = true;
-        if (inUse) { k.on = fillWasOn; k.withFill = true; }
+        if (inUse) { p.sounds[riser ? 3 : 2] = fillWasOn; k.withFill = true; }
         k.insert (k.empty() ? 0 : k.numRows(), a);
         if (k.numRows() > 1 && k.rows[(size_t) k.numRows() - 1].sound.path.isEmpty()) k.shown = k.numRows() - 1;
     };
@@ -307,7 +307,6 @@ Project Project::fromTree (const juce::ValueTree& t)
             const bool riser = c.hasType ("Risers");
             auto& k = p.corners[riser ? 1 : 0];
             k = Corner (riser);
-            k.on = c["on"];
             k.withFill = c["withFill"];
             k.shown = juce::jlimit (1, maxRows, (int) c["shown"]);
             for (int n : { 1, 2, 4, 8, 16 }) if ((int) c["every"] == n) k.every = n;
@@ -323,7 +322,6 @@ Project Project::fromTree (const juce::ValueTree& t)
         else if (c.hasType ("Fill") && nextFill < numFills)
         {
             auto& f = p.fills[(size_t) nextFill++];
-            f.on = c["on"];
             f.stopDrums = c.getProperty ("stopDrums", true);
             f.byMidi = c["byMidi"];
             f.shown = juce::jlimit (1, maxLayers, (int) c["shown"]);     // (before v1.7.0 there were always four: those with a sound show)
@@ -351,5 +349,21 @@ Project Project::fromTree (const juce::ValueTree& t)
         }
     }
     if (p.lanes.empty()) p.lanes = createDefault().lanes;
+    if (t.hasProperty ("hear_drums"))
+    {
+        static const char* pages[] = { "drums", "fill", "cymbals", "risers" };
+        for (int i = 0; i < numPages; ++i) p.sounds[(size_t) i] = t.getProperty (juce::String ("hear_") + pages[i], true);
+    }
+    else
+    {
+        // before v1.10.0 each fill, the cymbals and the risers had a switch of their own. One without any sound was off just because of that.
+        int n = 0;
+        for (auto c : t)
+        {
+            if (c.hasType ("Fill")) { if (n++ == p.currentFill && ! p.fill().empty()) p.sounds[1] = c["on"]; }
+            else if (c.hasType ("Cymbals") && ! p.corners[0].empty()) p.sounds[2] = c["on"];
+            else if (c.hasType ("Risers") && ! p.corners[1].empty()) p.sounds[3] = c["on"];
+        }
+    }
     return p;
 }

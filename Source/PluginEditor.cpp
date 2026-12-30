@@ -19,6 +19,8 @@ static juce::String niceName (const juce::String& path)
     return path.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("\\", false, false).upToLastOccurrenceOf (".", false, false).replaceCharacter ('_', ' ');
 }
 
+static const char* const pageNames[] = { "Drums", "Fill", "Cymbals", "Risers" };
+
 static void drawStar (juce::Graphics& g, juce::Rectangle<float> r, bool on)
 {
     juce::Path p;
@@ -364,7 +366,7 @@ void SpliceDrumPadEditor::PresetList::load (int row)
     {
         ed.fill.current = -1; ed.fill.clearPicked();
         ed.selectLane (firstLayer, false);
-        if (! ed.isPlaying()) ed.proc.setFreeRun (true, true);  // to hear it
+        if (! ed.isPlaying() && ed.proc.project().sounds[1]) ed.proc.setFreeRun (true, 1);  // to hear it
     }
 }
 
@@ -767,7 +769,7 @@ static void paintAddRow (juce::Graphics&, juce::Rectangle<int>, juce::Rectangle<
 
 SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
 {
-    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &stopDrums, (juce::Component*) &byMidi, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &copyRow, (juce::Component*) &removeRow,
+    for (juce::Component* c : { (juce::Component*) &stopDrums, (juce::Component*) &byMidi, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &copyRow, (juce::Component*) &removeRow,
                                 (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel }) addAndMakeVisible (c);
     for (int i = 0; i < numFills; ++i)
     {
@@ -809,15 +811,13 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
             if (n > ed.proc.project().fill().length) ed.message ("2 bars need \"every 2\" or more");
         };
     }
-    on.setTooltip ("On: the fill plays whenever the DAW plays, also when the pattern is in the track as MIDI");
-    on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().on = b; }); };
     stopDrums.setTooltip ("On: the drums stop where the first layer starts to play.  Off: the pattern goes on underneath");
     stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
     byMidi.setTooltip ("On: put a MIDI item on the track of this plug-in. The fill is heard only while there is a note, any note, instead of every few bars. It starts from the bar line and goes round if the note is longer. While the DAW plays, notes then play no drums.");
     byMidi.onClick = [this]
     {
         const bool b = byMidi.getToggleState();
-        ed.proc.edit ([b] (Project& p) { p.fill().byMidi = b; if (b) p.fill().on = true; });
+        ed.proc.edit ([b] (Project& p) { p.fill().byMidi = b; });
         ed.message (b ? "The fill now plays only where there are MIDI notes on this track, as long as they last" : "The fill plays every few bars again");
     };
     everyLabel.setText ("every", juce::dontSendNotification);
@@ -832,7 +832,7 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     {
         if (ed.laneCopy().path.isEmpty()) { ed.message ("Pick a sound for this layer first"); return; }
         ed.proc.chop (layer(), how);
-        if (! ed.isPlaying()) ed.proc.setFreeRun (true, true);
+        if (! ed.isPlaying() && ed.proc.project().sounds[1]) ed.proc.setFreeRun (true, 1);
     };
     plain.onClick = [chop] { chop (SpliceDrumPadProcessor::Chop::plain); };
     random.onClick = [chop] { chop (SpliceDrumPadProcessor::Chop::random); };
@@ -854,7 +854,6 @@ void SpliceDrumPadEditor::FillView::refresh()
     }
     for (int i = 0; i < every.size(); ++i) every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification);
     for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
-    on.setToggleState (f.on, juce::dontSendNotification);
     stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
     byMidi.setToggleState (f.byMidi, juce::dontSendNotification);
     for (auto* b : every) b->setEnabled (! f.byMidi);
@@ -886,7 +885,6 @@ void SpliceDrumPadEditor::FillView::resized()
     auto a = r.removeFromTop (26);
     for (auto* b : fills) { b->setBounds (a.removeFromLeft (52)); a.removeFromLeft (3); }
     a.removeFromLeft (14);
-    on.setBounds (a.removeFromLeft (112));
     everyLabel.setBounds (a.removeFromLeft (44));
     for (auto* b : every) { b->setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); }
     barsLabel.setBounds (a.removeFromLeft (44));
@@ -1156,7 +1154,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
         if (l.sound.path.isEmpty()) { ed.message ("Pick a sound for this layer first"); return; }
         clearPicked();
         if (! ed.proc.resetOrder (spot.layer)) ed.message ("This layer is not shuffled");
-        else if (! ed.isPlaying()) ed.proc.setFreeRun (true, true);
+        else if (! ed.isPlaying() && ed.proc.project().sounds[1]) ed.proc.setFreeRun (true, 1);
     }
     else if (spot.zone == shuffle)
     {
@@ -1164,7 +1162,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
         if (l.sound.path.isEmpty()) { ed.message ("Pick a sound for this layer first"); return; }
         clearPicked();
         if (! ed.proc.shuffle (spot.layer)) ed.message ("Nothing to shuffle: every step of this layer is the same");
-        else if (! ed.isPlaying()) ed.proc.setFreeRun (true, true);
+        else if (! ed.isPlaying() && ed.proc.project().sounds[1]) ed.proc.setFreeRun (true, 1);
     }
     else { ed.showPage (Page::sounds); ed.selectLane (slot); if (! ed.isPlaying()) ed.proc.previewLane (slot); }
 }
@@ -1500,8 +1498,7 @@ static void paintAddRow (juce::Graphics& g, juce::Rectangle<int> r, juce::Rectan
 // ---- cymbals, risers --------------------------------------------------------
 SpliceDrumPadEditor::CornerView::CornerView (SpliceDrumPadEditor& e, int c) : ed (e), corner (c)
 {
-    on.setButtonText (c == 1 ? "Play risers" : "Play cymbals");
-    for (juce::Component* x : { (juce::Component*) &on, (juce::Component*) &withFill, (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &copyRow, (juce::Component*) &removeRow }) addAndMakeVisible (x);
+    for (juce::Component* x : { (juce::Component*) &withFill, (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &copyRow, (juce::Component*) &removeRow }) addAndMakeVisible (x);
     for (int bars : { 1, 2, 4, 8, 16 })
     {
         auto* b = every.add (new juce::TextButton (juce::String (bars)));
@@ -1512,8 +1509,6 @@ SpliceDrumPadEditor::CornerView::CornerView (SpliceDrumPadEditor& e, int c) : ed
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
     for (auto* l : { &everyLabel, &barsLabel }) l->setFont (font (12.5f));
-    on.setTooltip ("On: they play whenever the DAW plays");
-    on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].on = b; }); };
     withFill.setTooltip ("On: the bar is the one right after the fill, as often as the fill on its page is set to come. With \"Only on MIDI notes\" there: after the notes that last up to a bar line.");
     withFill.onClick = [this] { const bool b = withFill.getToggleState(); ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].withFill = b; }); };
     copyRow.setTooltip ("The selected layer once more, with its sound, settings and steps");
@@ -1535,7 +1530,6 @@ void SpliceDrumPadEditor::CornerView::addRandom() { sayAdded (ed, ed.proc.addRan
 void SpliceDrumPadEditor::CornerView::refresh()
 {
     const auto& k = data();
-    on.setToggleState (k.on, juce::dontSendNotification);
     withFill.setToggleState (k.withFill, juce::dontSendNotification);
     for (int i = 0; i < every.size(); ++i) { every[i]->setToggleState (k.every == 1 << i, juce::dontSendNotification); every[i]->setEnabled (! k.withFill); }
     for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! k.withFill);
@@ -1548,7 +1542,6 @@ void SpliceDrumPadEditor::CornerView::resized()
 {
     auto r = getLocalBounds().reduced (10, 6);
     auto a = r.removeFromTop (26);
-    on.setBounds (a.removeFromLeft (124));
     everyLabel.setBounds (a.removeFromLeft (44));
     for (auto* b : every) { b->setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); }
     barsLabel.setBounds (a.removeFromLeft (44));
@@ -2028,6 +2021,18 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     patternsTab.setTooltip ("Save and load the steps of a pattern");
     showPage (Page::sounds);
     for (auto* b : { &drumsTab, &fillTab, &cymbalsTab, &risersTab }) addAndMakeVisible (*b);
+    for (int i = 0; i < numPages; ++i)
+    {
+        addAndMakeVisible (soundButtons[(size_t) i]);
+        soundButtons[(size_t) i].setTitle (juce::String (pageNames[i]) + ": sound on or off");
+        soundButtons[(size_t) i].pressed = [this, i] (bool only)
+        {
+            if (only) proc.soundsOnly (i); else proc.setSounds (i, ! proc.project().sounds[(size_t) i]);
+            juce::StringArray on;
+            for (int k = 0; k < numPages; ++k) if (proc.project().sounds[(size_t) k]) on.add (pageNames[k]);
+            message (on.isEmpty() ? juce::String ("All four are silent") : "You hear: " + on.joinIntoString (", "));
+        };
+    }
     addChildComponent (fill);
     addChildComponent (cymbals);
     addChildComponent (risers);
@@ -2045,8 +2050,9 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     {
         if (proc.hostIsPlaying()) { message ("The DAW is playing: stop it there"); return; }
         if (proc.isFreeRunning()) proc.stopAll(); else proc.setFreeRun (true, tab());
+        if (proc.isFreeRunning() && ! nothingHeard().isEmpty()) message (nothingHeard());
     };
-    play.setTooltip ("Plays without starting the DAW. On the other pages than Drums: only what is on that page, over and over.");
+    play.setTooltip ("Plays without starting the DAW. What is heard is up to the speakers beside the tabs. One of them alone (other than the drums) goes round and round.");
     undo.onClick = [this] { proc.undo(); };
     redo.onClick = [this] { proc.redo(); };
     undo.setTooltip ("Ctrl+Z"); redo.setTooltip ("Ctrl+Y");
@@ -2139,26 +2145,20 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
         if (result != Result::done) message (result == Result::notOnTimeline ? "Drop it on the timeline of REAPER" : result == Result::notOnTrack ? "There is no track here: drop it on a track, or switch off \"On existing tracks\"" : "REAPER did not take the items", true);
     };
     auto files = [] (const juce::File& f) { return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
-    auto fillOff = [this] (bool drumsToo)
+    auto pageOff = [this]                                       // of the page the file came from
     {
-        proc.edit ([drumsToo] (Project& q) { q.fill().on = false; if (drumsToo) q.followHost = false; });
-        message (drumsToo ? "Exported. \"Play with DAW\" and \"Play this fill\" are now off, so nothing sounds twice." : "Exported. \"Play this fill\" is now off, so it does not sound twice.");
-    };
-    auto cornerOff = [this]
-    {
-        const int c = tab() - 2;
-        const int before = c == 1 && ! proc.reaper.available() ? barsBefore (*proc.getSnapshot(), proc.currentBpm(), 1) : 0;
-        proc.edit ([c] (Project& q) { q.corners[(size_t) c].on = false; });
-        message (juce::String (c == 1 ? "Exported. \"Play risers\"" : "Exported. \"Play cymbals\"") + " is now off, so nothing sounds twice." + (before > 0 ? " The file starts " + juce::String (before) + (before == 1 ? " bar" : " bars") + " before the bar line." : ""));
+        const int t = tab(), before = t == 3 && ! proc.reaper.available() ? barsBefore (*proc.getSnapshot(), proc.currentBpm(), 1) : 0;
+        proc.setSounds (t, false);
+        message (juce::String ("Exported. ") + pageNames[t] + (t == 1 ? " is" : " are") + " now switched off (the speaker beside the tab), so nothing sounds twice." + (before > 0 ? " The file starts " + juce::String (before) + (before == 1 ? " bar" : " bars") + " before the bar line." : ""));
     };
     midiChip.make = [this, files] { return files (proc.exportMidi()); };
     midiChip.text = "MIDI"; midiChip.sub = "drag to this track";
     midiChip.setTooltip ("Drop it on the track with this plug-in: the item then plays the sounds. Files are kept in Documents/Splice Drum Pad.");
-    midiChip.dropped = [this, unlink, fillOff] { unlink ("MIDI"); };
+    midiChip.dropped = [unlink] { unlink ("MIDI"); };
     wavChip.make = [this, files] { return files (tab() >= 2 ? proc.exportCorner (tab() - 2) : inFill() ? proc.exportFill() : proc.exportWav()); };
-    wavChip.dropped = [this, unlink, fillOff, cornerOff] { if (tab() >= 2) cornerOff(); else if (inFill()) fillOff (false); else unlink ("WAV"); };
+    wavChip.dropped = [this, unlink, pageOff] { if (tab() > 0) pageOff(); else unlink ("WAV"); };
     stemsChip.make = [this] { return tab() >= 2 ? proc.exportRows (tab() - 2) : inFill() ? proc.exportLayers() : proc.exportStems(); };
-    stemsChip.dropped = [this, unlink, fillOff, cornerOff] { if (tab() >= 2) cornerOff(); else if (inFill()) fillOff (false); else unlink ("WAV files"); };
+    stemsChip.dropped = [this, unlink, pageOff] { if (tab() > 0) pageOff(); else unlink ("WAV files"); };
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) { c->failed = failed; c->setRepaintsOnMouseActivity (true); c->setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
 
     addAndMakeVisible (updateButton);
@@ -2191,8 +2191,6 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
 
 SpliceDrumPadEditor::~SpliceDrumPadEditor()
 {
-    proc.setPageOnScreen (0);
-    if (proc.playingOnly() > 0) proc.stopAll();                   // (it would go on without the drums)
     updater->broadcaster.removeChangeListener (this);
     proc.removeChangeListener (this);
     proc.library.removeChangeListener (this);
@@ -2223,9 +2221,16 @@ void SpliceDrumPadEditor::refresh()
     const juce::ScopedValueSetter<bool> sv (updating, true);
     const auto& p = proc.project();
     selected = inRange (selected);
-    fillTab.setButtonText (p.fill().on && ! p.fill().empty() ? "Fill: on" : "Fill");
-    cymbalsTab.setButtonText (p.corners[0].plays() ? "Cymbals: on" : "Cymbals");
-    risersTab.setButtonText (p.corners[1].plays() ? "Risers: on" : "Risers");
+    juce::TextButton* tabs[] = { &drumsTab, &fillTab, &cymbalsTab, &risersTab };
+    for (int i = 0; i < numPages; ++i)
+    {
+        const bool heard = p.sounds[(size_t) i];
+        auto& b = soundButtons[(size_t) i];
+        b.setToggleState (heard, juce::dontSendNotification);
+        b.setTooltip (juce::String (pageNames[i]) + (heard ? ": on. Click: silent." : ": silent. Click: on.") + "  Right-click or Ctrl + click: only this one, once more: all of them");
+        b.repaint();
+        tabs[i]->setColour (juce::TextButton::textColourOffId, heard ? C::text : C::dim.withAlpha (0.7f));
+    }
     for (int i = 0; i < patternButtons.size(); ++i)
     {
         patternButtons[i]->setToggleState (i == p.current, juce::dontSendNotification);
@@ -2284,6 +2289,42 @@ void SpliceDrumPadEditor::showPage (Page page)
     fillPresets.setVisible (next == &fillPresets);
 }
 
+void SpliceDrumPadEditor::SoundButton::paintButton (juce::Graphics& g, bool over, bool)
+{
+    const bool on = getToggleState();
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour ((on ? C::accent.darker (0.45f) : C::panelHi).brighter (over ? 0.15f : 0.0f));
+    g.fillRoundedRectangle (r, 5.0f);
+    const auto c = r.getCentre().translated (-3.5f, 0.0f);
+    juce::Path p;
+    p.addRectangle (c.x - 4.5f, c.y - 2.0f, 3.0f, 4.0f);
+    p.addQuadrilateral (c.x - 1.5f, c.y - 2.0f, c.x + 2.0f, c.y - 5.0f, c.x + 2.0f, c.y + 5.0f, c.x - 1.5f, c.y + 2.0f);
+    g.setColour (on ? C::text : C::dim);
+    g.fillPath (p);
+    juce::Path w;
+    if (on)
+    {
+        w.addCentredArc (c.x + 2.5f, c.y, 3.0f, 3.0f, 0.0f, 0.6f, 2.54f, true);
+        w.addCentredArc (c.x + 2.5f, c.y, 6.0f, 6.0f, 0.0f, 0.6f, 2.54f, true);
+    }
+    else
+    {
+        g.setColour (C::error);
+        w.startNewSubPath (c.x + 4.5f, c.y - 2.5f); w.lineTo (c.x + 9.5f, c.y + 2.5f);
+        w.startNewSubPath (c.x + 9.5f, c.y - 2.5f); w.lineTo (c.x + 4.5f, c.y + 2.5f);
+    }
+    g.strokePath (w, juce::PathStrokeType (1.5f));
+}
+
+// Why Play stays silent, if it does because of the speakers
+juce::String SpliceDrumPadEditor::nothingHeard() const
+{
+    const auto& p = proc.project();
+    for (int i = 0; i < numPages; ++i) if (p.plays (i)) return {};
+    for (auto on : p.sounds) if (! on) return "Nothing to hear: see which speakers beside the tabs are off";
+    return {};
+}
+
 void SpliceDrumPadEditor::showTab (int t)
 {
     const bool on = t > 0;
@@ -2292,7 +2333,6 @@ void SpliceDrumPadEditor::showTab (int t)
     risers.setVisible (t == 3);
     grid.setVisible (! on);
     proc.view.tab = t;
-    proc.setPageOnScreen (t);
     // The pages share nothing but tempo, volume and undo: on the others than the drums only what belongs to them is there
     patternsTab.setButtonText (on ? "Fill presets" : "Pattern presets");
     patternsTab.setTooltip (on ? "Save and load fills" : "Save and load the steps of a pattern");
@@ -2313,7 +2353,6 @@ void SpliceDrumPadEditor::showTab (int t)
     static const char* what[] = { "this pattern", "this fill", "the cymbals", "the risers" };
     clearSteps.setTooltip (juce::String ("Clears the steps of ") + what[t] + ". The sounds stay. The same button on every page.");
     clearAll.setTooltip (juce::String ("Clears the steps of ") + what[t] + (t == 0 ? ", and takes the sounds out of all lanes that are not locked." : ", and takes all its layers and sounds out.") + " The other pages stay. Undo brings it back.");
-    if (proc.isFreeRunning()) proc.setFreeRun (true, t);
     resized();
     selectLane (inRange (proc.view.slot[(size_t) t]));
     browser.refresh();
@@ -2518,10 +2557,15 @@ void SpliceDrumPadEditor::resized()
     fillPresets.setBounds (left);
     r.removeFromLeft (8);
     auto views = r.removeFromTop (26);
-    drumsTab.setBounds (views.removeFromLeft (90)); views.removeFromLeft (4);
-    fillTab.setBounds (views.removeFromLeft (78)); views.removeFromLeft (4);
-    cymbalsTab.setBounds (views.removeFromLeft (92)); views.removeFromLeft (4);
-    risersTab.setBounds (views.removeFromLeft (84));
+    {
+        juce::TextButton* all[] = { &drumsTab, &fillTab, &cymbalsTab, &risersTab };
+        const int widths[] = { 56, 42, 68, 56 };
+        for (int i = 0; i < numPages; ++i)
+        {
+            soundButtons[(size_t) i].setBounds (views.removeFromLeft (26)); views.removeFromLeft (1);
+            all[i]->setBounds (views.removeFromLeft (widths[i])); views.removeFromLeft (8);
+        }
+    }
     clearAll.setBounds (views.removeFromRight (74)); views.removeFromRight (4);
     clearSteps.setBounds (views.removeFromRight (90)); views.removeFromRight (8);
     existing.setBounds (roomBelowChip ? line2.removeFromRight (146) : views.removeFromRight (146));

@@ -212,7 +212,7 @@ int main (int argc, char** argv)
         p.edit ([] (Project& q) { for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); for (int s = 0; s < 32; s += 4) q.pattern().steps[0][(size_t) s] = { 127, 1 }; q.fill().every = 2; });
         p.setLaneSample (f0, info (phrase));
         const auto& f = p.project().fill();
-        check (f.on && f.length == 16 && f.layers[0].cuts[16].part == 0 && f.layers[0].cuts[31].part == 15 && p.project().at (f0).loop, "the first fill sample sets the length and switches the fill on");
+        check (p.project().sounds[1] && f.length == 16 && f.layers[0].cuts[16].part == 0 && f.layers[0].cuts[31].part == 15 && p.project().at (f0).loop, "the first fill sample sets the length");
         p.prepareToPlay (sr, 512);
         at (play (p, sr, bpm, 0.0, 34 * st / sr), { 0, 4, 8, 12, 16, 18, 21, 24, 27, 28, 30, 32 }, "the fill takes the last bar of two, the drums come back on the bar line");
         p.edit ([] (Project& q) { q.fill().stopDrums = false; });
@@ -351,13 +351,13 @@ int main (int argc, char** argv)
         juce::MidiMessageSequence midi;
         for (int s = 0; s <= 32; s += 4) midi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), s * 240 - (s == 32 ? 1 : 0));
         at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 27, 28, 30, 32 }, "the fill also replaces drums that come in as MIDI");
-        p.edit ([] (Project& q) { q.fill().on = false; });
+        p.edit ([] (Project& q) { q.sounds[1] = false; });
         at (play (p, sr, bpm, 0.0, 34 * st / sr, &midi), { 0, 4, 8, 12, 16, 20, 24, 28, 32 }, "switched off, everything is as before");
-        p.edit ([] (Project& q) { q.fill().on = true; q.fill().length = 16; q.fill().layers[0].cuts = plainCuts (true, 8, 16); });
+        p.edit ([] (Project& q) { q.sounds[1] = true; q.fill().length = 16; q.fill().layers[0].cuts = plainCuts (true, 8, 16); });
         at (play (p, sr, bpm, 4.0, 15.8 * st / sr, nullptr), { 8, 10, 13 }, "a phrase shorter than the fill ends on the bar line");
         p.edit ([] (Project& q) { q.followHost = true; });
         at (play (p, sr, bpm, 4.0, 15.8 * st / sr, nullptr), { 0, 4, 8, 10, 13 }, "the drums go on until it starts");
-        p.edit ([] (Project& q) { q.fill().on = false; });
+        p.edit ([] (Project& q) { q.sounds[1] = false; });
         {
             // a one-shot fill with a long tail and no tempo in its name
             const auto shot = put (root, "B/fills/b_fill_oneshot.wav", [&] { juce::AudioBuffer<float> x (1, 23 * 60 * 44100 / (176 * 4)); x.clear(); const auto y = loopSound (44100, 176, 8, { 0, 2, 4, 6 }); x.copyFrom (0, 0, y, 0, 0, y.getNumSamples()); return x; }(), 44100);
@@ -378,7 +378,7 @@ int main (int argc, char** argv)
             g.setLaneSample (f0, info (phrase));
             const double S = 240.0;                             // ticks per 16th
             auto notes = [&] (std::vector<std::array<double, 3>> list) { juce::MidiMessageSequence m; for (auto& x : list) { m.addEvent (juce::MidiMessage::noteOn (1, (int) x[2], 1.0f), x[0] * S); m.addEvent (juce::MidiMessage::noteOff (1, (int) x[2]), x[1] * S); } m.sort(); return m; };
-            g.edit ([] (Project& q) { auto& x = q.fill(); x.byMidi = true; x.on = true; x.every = 4; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = false; for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); });
+            g.edit ([] (Project& q) { auto& x = q.fill(); x.byMidi = true; x.every = 4; x.length = 16; x.layers[0].cuts = plainCuts (true, 16, 16); q.followHost = false; for (auto& l : q.lanes) if (! l.loop) l.length = secondsToLength (0.04); });
             const std::vector<double> bar { 0, 2, 5, 8, 11, 12, 14 };          // of the phrase
             auto in = [&] (double from, double to, double shift) { std::vector<double> v; for (double b = shift; b < to; b += 16) for (auto x : bar) if (x + b >= from && x + b < to) v.push_back (x + b); return v; };
             auto run = [&] (const juce::MidiMessageSequence& m, double cells) { return play (g, sr, bpm, 0.0, cells * st / sr, &m); };
@@ -417,7 +417,7 @@ int main (int argc, char** argv)
             const auto steps = [&] (int slot, std::vector<std::pair<int, int>> list) { g.edit ([&] (Project& q) { auto& x = q.corners[(size_t) cornerOf (slot)].rows[(size_t) rowOf (slot)].steps; x = {}; for (auto& y : list) x[(size_t) y.first] = (juce::uint8) y.second; }); };
             g.edit ([] (Project& q) { auto& x = q.fill(); x.layers[0].cuts = {}; x.layers[0].cuts[24] = { 100, 1, 0, false }; q.followHost = false; for (auto& k : q.corners) k.every = 2; });
             g.setLaneSample (cy, info (crash));
-            check (g.project().corners[0].on && g.project().corners[0].rows[0].steps[0] == 100 && ! g.project().at (cy).loop, "a crash goes on the bar line and is switched on");
+            check (g.project().sounds[2] && g.project().corners[0].rows[0].steps[0] == 100 && ! g.project().at (cy).loop, "a crash goes on the bar line");
             at (run (none, 70), { 0, 24, 32, 56, 64 }, "it comes every two bars");
             g.edit ([] (Project& q) { q.corners[0].withFill = true; q.corners[0].every = 16; });
             at (run (none, 70), { 24, 32, 56, 64 }, "right after the fill: not at the start of the song");
@@ -437,13 +437,13 @@ int main (int argc, char** argv)
             at (run (none, 40), { 24, 28, 30, 32 }, "a shorter riser keeps its end");
             g.edit ([ri] (Project& q) { q.at (ri).length = 1.0f; q.at (ri).mute = true; });
             at (run (none, 40), { 24, 32 }, "mute");
-            g.edit ([ri] (Project& q) { q.at (ri).mute = false; q.fill().on = false; });
+            g.edit ([ri] (Project& q) { q.at (ri).mute = false; q.sounds[1] = false; });
             at (run (none, 40), { 20, 28, 30, 32 }, "with the fill switched off they go on");
-            g.edit ([] (Project& q) { q.fill().on = true; q.fill().every = 1; });
+            g.edit ([] (Project& q) { q.sounds[1] = true; q.fill().every = 1; });
             at (run (none, 40), { 4, 8, 12, 14, 16, 20, 24, 28, 30, 32, 36 }, "a fill in every bar");
-            g.edit ([] (Project& q) { q.corners[1].on = false; q.fill().every = 2; });
+            g.edit ([] (Project& q) { q.sounds[3] = false; q.fill().every = 2; });
             at (run (none, 40), { 24, 32 }, "risers off");
-            g.edit ([] (Project& q) { q.corners[1].on = true; });
+            g.edit ([] (Project& q) { q.sounds[3] = true; });
             // by note
             g.edit ([] (Project& q) { q.fill().byMidi = true; });
             at (run (none, 40), {}, "MIDI only: no note, no crash");
@@ -456,18 +456,33 @@ int main (int argc, char** argv)
             at (run (notes ({ { 16, 32, 40 } }), 44), { 24, 32, 34 }, "MIDI only: a riser that goes on over the end of the note");
             steps (ri, { { 0, 100 } });
             g.edit ([] (Project& q) { q.fill().byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });
-            // what is on the screen sounds alone
+            // what is heard is up to the four buttons, whatever the screen shows, also when the DAW renders
             const std::vector<double> all2 { 0, 20, 24, 28, 30, 32 };
-            at (run (none, 40), all2, "Drums page: all of it");
+            at (run (none, 40), all2, "all four on");
             for (auto& x : std::vector<std::pair<int, std::vector<double>>> { { 1, { 24 } }, { 2, { 0, 32 } }, { 3, { 20, 28, 30 } } })
             {
-                g.setPageOnScreen (x.first);
-                at (run (none, 40), x.second, "page " + juce::String (x.first) + " alone");
+                g.soundsOnly (x.first);
+                at (run (none, 40), x.second, "sound " + juce::String (x.first) + " alone");
                 g.setNonRealtime (true);
-                at (run (none, 40), all2, "but all of it when the DAW renders");
+                at (run (none, 40), x.second, "the DAW renders the same");
                 g.setNonRealtime (false);
+                g.soundsOnly (x.first);
+                check (g.project().sounds == std::array<bool, 4> { { true, true, true, true } }, "once more: all of them again");
             }
-            g.setPageOnScreen (0);
+            g.setSounds (3, false);
+            at (run (none, 40), { 0, 24, 32 }, "without the risers");
+            check (! Project::fromTree (g.project().toTree()).sounds[3] && Project::fromTree (g.project().toTree()).sounds[2], "the buttons are saved");
+            g.setSounds (3, true);
+            {
+                // older projects: a switch in each fill, one for the cymbals, one for the risers
+                auto t = g.project().toTree();
+                for (auto* n2 : { "drums", "fill", "cymbals", "risers" }) t.removeProperty (juce::String ("hear_") + n2, nullptr);
+                int f3 = 0;
+                for (auto c2 : t) if (c2.hasType ("Fill")) c2.setProperty ("on", f3++ == 0, nullptr); else if (c2.hasType ("Cymbals")) c2.setProperty ("on", false, nullptr); else if (c2.hasType ("Risers")) c2.setProperty ("on", true, nullptr);
+                check (Project::fromTree (t).sounds == std::array<bool, 4> { { true, true, false, true } }, "from v1.9.0: what was off stays off");
+                for (auto c2 : t) if (c2.hasType ("Fill")) c2.setProperty ("on", false, nullptr); else if (c2.hasType ("Cymbals")) c2.removeAllChildren (nullptr);
+                check (Project::fromTree (t).sounds == std::array<bool, 4> { { true, false, true, true } }, "one without any sound is on");
+            }
             // files
             juce::AudioBuffer<float> whole;
             steps (cy, { { 0, 100 }, { 8, 100 } });
@@ -485,28 +500,29 @@ int main (int argc, char** argv)
             // kept
             g.edit ([] (Project& q) { q.corners[1].withFill = true; q.corners[0].every = 8; });
             const auto kept = Project::fromTree (g.project().toTree());
-            check (kept.corners[0].on && kept.corners[0].every == 8 && kept.corners[0].numRows() == 1 && kept.corners[0].rows[0].steps == g.project().corners[0].rows[0].steps && kept.corners[1].withFill && kept.corners[1].rows[0].sound.path == riser.getFullPathName(), "saved with the project");
+            check (kept.sounds[2] && kept.corners[0].every == 8 && kept.corners[0].numRows() == 1 && kept.corners[0].rows[0].steps == g.project().corners[0].rows[0].steps && kept.corners[1].withFill && kept.corners[1].rows[0].sound.path == riser.getFullPathName(), "saved with the project");
             {
                 // a project made by v1.8.0, with cymbals inside the fills
                 auto t = g.project().toTree();
                 for (int i = t.getNumChildren(); --i >= 0;) if (t.getChild (i).hasType ("Cymbals") || t.getChild (i).hasType ("Risers")) t.removeChild (i, nullptr);
                 const auto old = [] (const juce::File& f2, bool lead) { juce::ValueTree y ("End"); y.setProperty ("path", f2.getFullPathName(), nullptr); y.setProperty ("kind", lead ? "FX" : "Cymbal", nullptr); y.setProperty ("lead", lead, nullptr); y.setProperty ("beat1", 100, nullptr); y.setProperty ("beat3", 60, nullptr); return y; };
                 const int fills0 = t.indexOf (t.getChildWithName ("Fill"));
-                t.getChild (fills0).appendChild (old (crash, false), nullptr); t.getChild (fills0).appendChild (old (riser, true), nullptr);
+                for (auto* n2 : { "drums", "fill", "cymbals", "risers" }) t.removeProperty (juce::String ("hear_") + n2, nullptr);
+                t.getChild (fills0).setProperty ("on", true, nullptr); t.getChild (fills0).appendChild (old (crash, false), nullptr); t.getChild (fills0).appendChild (old (riser, true), nullptr);
                 t.getChild (fills0 + 1).appendChild (old (snare, false), nullptr);
                 const auto moved = Project::fromTree (t);
                 const auto& a2 = moved.corners[0]; const auto& b2 = moved.corners[1];
-                check (a2.on && a2.withFill && a2.numRows() == 2 && a2.rows[0].sound.path == crash.getFullPathName() && a2.rows[0].steps[0] == 100 && a2.rows[0].steps[8] == 60 && ! a2.rows[0].sound.mute && a2.rows[1].sound.mute
-                       && b2.on && b2.withFill && b2.numRows() == 1 && b2.rows[0].sound.path == riser.getFullPathName() && b2.rows[0].steps[0] == 100, "from v1.8.0: they move to the new pages");
+                check (moved.sounds[2] && a2.withFill && a2.numRows() == 2 && a2.rows[0].sound.path == crash.getFullPathName() && a2.rows[0].steps[0] == 100 && a2.rows[0].steps[8] == 60 && ! a2.rows[0].sound.mute && a2.rows[1].sound.mute
+                       && moved.sounds[3] && b2.withFill && b2.numRows() == 1 && b2.rows[0].sound.path == riser.getFullPathName() && b2.rows[0].steps[0] == 100, "from v1.8.0: they move to the new pages");
                 check (moved.fill().numLayers() == g.project().fill().numLayers() && moved.fill().layers[0].cuts == g.project().fill().layers[0].cuts, "the fill itself stays");
             }
             // alone, over and over
             const auto alone = [&] (int page, double cells2)
             {
                 juce::AudioBuffer<float> part (2, 512), heard (2, (int) (cells2 * st)); heard.clear();
-                g.setFreeRun (true, page);
+                g.soundsOnly (page); g.setFreeRun (true, page);
                 for (int i = 0; i + 512 <= heard.getNumSamples(); i += 512) { juce::MidiBuffer m; g.processBlock (part, m); for (int c = 0; c < 2; ++c) heard.copyFrom (c, i, part, c, 0, 512); }
-                g.setFreeRun (false);
+                g.setFreeRun (false); g.soundsOnly (page);
                 juce::MidiBuffer m; g.processBlock (part, m); g.processBlock (part, m);
                 return heard;
             };
@@ -574,7 +590,7 @@ int main (int argc, char** argv)
         check (f.layers[0].cuts == cuts, "cuts made by hand stay with another sound");
         juce::MemoryBlock mb; p.getStateInformation (mb);
         SpliceDrumPadProcessor q (&lib); q.setStateInformation (mb.getData(), (int) mb.getSize());
-        check (q.project().toTree().isEquivalentTo (p.project().toTree()) && q.project().fill().layers[0].cuts == cuts && ! q.project().fill().on, "fills are saved with the project");
+        check (q.project().toTree().isEquivalentTo (p.project().toTree()) && q.project().fill().layers[0].cuts == cuts && ! q.project().sounds[1], "fills are saved with the project");
         while (p.canUndo()) p.undo();
         check (p.project().fill().empty(), "undo");
     }
@@ -1301,7 +1317,7 @@ int main (int argc, char** argv)
                 w.reset(); w2.reset();
             }
             {
-                // ---- while the Fill page is open, only the fill is heard ----
+                // ---- the buttons beside the tabs say what is heard, not the page ----
                 using E = SpliceDrumPadEditor;
                 const auto loud = [] (const juce::AudioBuffer<float>& b) { return b.getMagnitude (0, b.getNumSamples()); };
                 Library lib3 (work.getChildFile ("only.settings"));
@@ -1315,13 +1331,18 @@ int main (int argc, char** argv)
                 const auto normal = play (q, sr, 120, 0, 4);
                 check (loud (normal) > 0.1f, "drums play on their page");
                 v->showFill (true);
-                check (loud (play (q, sr, 120, 0, 4, &notes)) == 0.0f, "Fill page: neither the pattern nor MIDI");
-                q.setNonRealtime (true);
-                check (difference (normal, play (q, sr, 120, 0, 4)) < 1.0e-5f, "the DAW renders the drums all the same");
-                q.setNonRealtime (false);
+                check (difference (normal, play (q, sr, 120, 0, 4)) < 1.0e-5f, "the Fill page changes nothing in it");
+                v->soundButtons[0].clicked ({}); pump (30);
+                check (! q.project().sounds[0] && ! v->soundButtons[0].getToggleState() && v->soundButtons[1].getToggleState(), "the speaker of the drums, on the Fill page");
+                {
+                    const auto img = v->createComponentSnapshot (v->getLocalBounds(), true, 2.0f);
+                    const auto f = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[2]).replace (".png", "-speakers.png"));
+                    f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+                }
+                check (loud (play (q, sr, 120, 0, 4, &notes)) == 0.0f, "drums off: neither the pattern nor MIDI");
                 SampleInfo sn3; sn3.file = snare; sn3.kind = Kind::snare; sn3.seconds = 0.2;
                 q.setLaneSample (firstLayer, sn3);
-                q.edit ([] (Project& x) { auto& f = x.fill(); f.on = true; f.stopDrums = false; f.length = 8; f.layers[0].sound.loop = false; f.layers[0].sound.length = secondsToLength (0.05); f.layers[0].cuts = {}; f.layers[0].cuts[24] = { 127, 1, 0, false }; });
+                q.edit ([] (Project& x) { auto& f = x.fill(); f.stopDrums = false; f.length = 8; f.layers[0].sound.loop = false; f.layers[0].sound.length = secondsToLength (0.05); f.layers[0].cuts = {}; f.layers[0].cuts[24] = { 127, 1, 0, false }; });
                 const auto fillOnly = play (q, sr, 120, 0, 4);
                 check (fillOnly.getMagnitude (0, (int) (2.9 * sr)) == 0.0f && fillOnly.getMagnitude ((int) (2.99 * sr), (int) (0.1 * sr)) > 0.05f, "the fill plays, in its place");
                 // the Play button: the fill at once, then every bar
@@ -1330,13 +1351,39 @@ int main (int argc, char** argv)
                 for (int i = 0; i < run.getNumSamples(); i += 480) { juce::AudioBuffer<float> part (run.getArrayOfWritePointers(), 2, i, 480); q.processBlock (part, none3); }
                 bool exact = true;
                 for (int n = 0; n < 3; ++n) exact = exact && run.getMagnitude ((int) (n * 2 * sr), (int) (0.05 * sr)) > 0.05f && run.getMagnitude ((int) ((n * 2 + 0.3) * sr), (int) (juce::jmin (1.69, 4.69 - n * 2) * sr)) == 0.0f;
-                check (exact, "Play on the Fill page: only the fill, at once and then every bar");
+                check (exact, "Play, only the fill is on: at once and then every bar");
+                q.stopAll(); play (q, sr, 120, 0, 0.1);
+                {
+                    // switched off while it still sounds: gone within a few ms
+                    q.edit ([] (Project& x) { x.fill().layers[0].sound.length = 1.0f; });
+                    juce::AudioBuffer<float> part (2, 480); juce::MidiBuffer m;
+                    q.setFreeRun (true, 1);
+                    for (int i = 0; i < 4; ++i) { m.clear(); q.processBlock (part, m); }
+                    const float ringing = loud (part);
+                    q.setSounds (1, false);
+                    for (int i = 0; i < 3; ++i) { m.clear(); q.processBlock (part, m); }
+                    check (ringing > 0.01f && loud (part) == 0.0f, "a speaker switched off cuts what still sounds");
+                    q.setSounds (1, true); q.stopAll(); play (q, sr, 120, 0, 0.1);
+                    q.edit ([] (Project& x) { x.fill().layers[0].sound.length = secondsToLength (0.05); });
+                }
                 w.reset();
-                check (! q.isFreeRunning() && loud (play (q, sr, 120, 0, 2)) > 0.1f, "with the window closed the drums play again");
+                check (play (q, sr, 120, 0, 2).getMagnitude (0, (int) (2 * sr)) == 0.0f, "with the window closed it stays like that");
                 w.reset (q.createEditorIfNeeded()); v = dynamic_cast<E*> (w.get());
-                check (v->inFill() && play (q, sr, 120, 0, 2).getMagnitude (0, (int) (2 * sr)) == 0.0f, "opened again on the Fill page: silent again");
+                check (v->inFill() && ! v->soundButtons[0].getToggleState(), "and in a new window");
+                v->soundButtons[1].clicked (juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+                v->soundButtons[1].clicked (juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+                check (q.project().sounds == std::array<bool, 4> { { true, true, true, true } } && loud (play (q, sr, 120, 0, 2)) > 0.1f, "right-click: all of them again");
+                {
+                    // with the drums: a bar of them, then the fill
+                    q.edit ([] (Project& x) { x.fill().every = 4; x.fill().stopDrums = true; x.fill().layers[0].cuts[24] = { 127, 1, 0, false }; });
+                    q.setFreeRun (true, 1);
+                    int first = -1; juce::MidiBuffer none4; juce::AudioBuffer<float> part (2, 480);
+                    for (int n = 0; n < (int) (5 * sr) / 480 && first < 0; ++n) { q.processBlock (part, none4); if (q.playingCell() >= 24) first = n * 480; }
+                    check (std::abs (first / sr - 3.0) < 0.03, "Play on the Fill page with the drums: the fill comes after a bar");
+                    q.stopAll(); play (q, sr, 120, 0, 0.1);
+                }
                 v->showFill (false);
-                check (loud (play (q, sr, 120, 0, 2)) > 0.1f, "back on the drums they play");
+                check (loud (play (q, sr, 120, 0, 2)) > 0.1f, "on the page of the drums too");
                 // Clear fill
                 v->showFill (true);
                 q.edit ([] (Project& x) { x.fills[1] = x.fills[0]; });
@@ -1352,7 +1399,7 @@ int main (int argc, char** argv)
                 e->showFill (true);
                 ed->setSize (1040, 620);
                 e->fill.byMidi.setToggleState (true, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
-                check (p.project().fill().byMidi && p.project().fill().on && ! e->fill.every[0]->isEnabled(), "Only on MIDI notes: switches the fill on, \"every\" is dim");
+                check (p.project().fill().byMidi && ! e->fill.every[0]->isEnabled(), "Only on MIDI notes: \"every\" is dim");
                 shoot (juce::String (argv[2]).replace (".png", "-bymidi.png"));
                 e->fill.byMidi.setToggleState (false, juce::dontSendNotification); e->fill.byMidi.onClick(); pump (50);
                 check (! p.project().fill().byMidi && e->fill.every[0]->isEnabled(), "and back");
@@ -1432,7 +1479,7 @@ int main (int argc, char** argv)
                     const auto x = [&] (int c) { return v.cell (0, c).getCentre(); };
                     const auto now2 = [&] (int c) { return (int) v.data().rows[0].steps[(size_t) c]; };
                     e->useSample (sn, e->selected); pump (50);
-                    check (v.data().rows[0].sound.path == sn.file.getFullPathName() && v.data().on && ! e->detail.asLoop.isVisible(), "a sound goes in");
+                    check (v.data().rows[0].sound.path == sn.file.getFullPathName() && p.project().sounds[(size_t) 2 + (size_t) v.corner] && ! e->detail.asLoop.isVisible(), "a sound goes in");
                     drag (x (4), x (4)); check (now2 (4) == 100 && now2 (0) == 100, "click: on");
                     drag (x (4), x (4).translated (0, 30)); check (now2 (4) == 70, "drag down: softer");
                     drag (x (4), x (6)); check (now2 (4) == 0 && now2 (6) == 70, "drag to the side: moves");
@@ -1488,7 +1535,7 @@ int main (int argc, char** argv)
             e->fillPresets.load (0);
             const auto& c = p.project();
             const auto& g = c.fill();
-            bool good = c.currentFill == 2 && g.on && g.every == 2 && g.length == 8 && ! g.stopDrums && g.layers[2].sound.pan == 0.25f && ! g.layers[2].sound.mute && g.layers[1].sound.path.isEmpty();
+            bool good = c.currentFill == 2 && c.sounds[1] && g.every == 2 && g.length == 8 && ! g.stopDrums && g.layers[2].sound.pan == 0.25f && ! g.layers[2].sound.mute && g.layers[1].sound.path.isEmpty();
             for (int l = 0; l < maxLayers; ++l) good = good && g.layers[(size_t) l].cuts == saved.layers[(size_t) l].cuts && g.layers[(size_t) l].sound.path == saved.layers[(size_t) l].sound.path;
             check (good, "it goes into the fill you see, where it plays stays");
             check (c.lanes.size() == b.lanes.size() && c.lanes[0].path == b.lanes[0].path && c.pattern().steps == b.pattern().steps && c.fills[1].layers[1].sound.path == "x" && c.master == b.master, "drums and the other fills stay");

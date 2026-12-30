@@ -58,11 +58,13 @@ public:
     void previewFile (const juce::File&);
     void previewLane (int slot, int cell = -1);
     void stopAll();
-    // The plug-in's own Play button. only: one page alone (1 fill, 2 cymbals, 3 risers), over and over, instead of the pattern
-    void setFreeRun (bool b, int only = 0) { freeOnly = only; freeRun = b; }
+    // The plug-in's own Play button. What is heard is up to Project::sounds; if that is one page alone (not the drums), it goes round and round.
+    // Otherwise it starts so that you soon hear something of this page (1 fill, 2 cymbals, 3 risers).
+    void setFreeRun (bool b, int page = 0) { freeFrom = page; freeRun = b; }
     int playingOnly() const { return freeRun ? freeOnly.load() : 0; }
-    // While another page than the drums is on the screen, only that one sounds. Not when the DAW renders, and not once the window is closed.
-    void setPageOnScreen (int page) { onScreen = page; }
+    // The buttons that say what is heard. only: this one alone, or all of them again if it is already
+    void setSounds (int page, bool on) { edit ([=] (Project& p) { p.sounds[(size_t) page] = on; }); }
+    void soundsOnly (int page);
     bool isFreeRunning() const { return freeRun; }
     int playingStep() const { return shownStep; }               // -1 = not playing
     int playingCell() const { return shownCell; }               // of the fill
@@ -138,7 +140,7 @@ private:
     std::vector<Command> commands, running;
 
     std::atomic<bool> freeRun { false }, hostPlaying { false };
-    std::atomic<int> freeOnly { 0 }, onScreen { 0 };
+    std::atomic<int> freeOnly { 0 }, freeFrom { 0 };
     std::atomic<int> shownStep { -1 }, shownCell { -1 };
     std::atomic<double> lastBpm { 176.0 };
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;

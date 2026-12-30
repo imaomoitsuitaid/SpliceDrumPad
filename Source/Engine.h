@@ -95,7 +95,8 @@ private:
 
     std::array<Voice, 48> voices;
     double sr = 44100.0, expectedPpq = -1.0, bpmNow = 120.0;
-    bool wasPlaying = false, hadDrums = true, riseOn = false;
+    std::array<bool, numCorners> hadCorners {};
+    bool wasPlaying = false, hadDrums = true, hadFill = false, riseOn = false;
     juce::uint32 counter = 0;
     // Where MIDI notes are held in this block, in samples. Over the grid of the fill lies the note: the fill begins at the
     // bar line (short ones: half bar, beat) at or before the start of the note, and goes round if the note is longer.

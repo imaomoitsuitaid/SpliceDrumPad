@@ -73,7 +73,7 @@ struct Layer
 struct Fill
 {
     bool byMidi = false;                                        // plays only while the DAW sends a note, wherever that is, instead of every n bars
-    bool on = false, stopDrums = true;                          // stopDrums: the pattern is silent once the fill has begun
+    bool stopDrums = true;                                      // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     std::array<Layer, maxLayers> layers;
     int shown = 1;                                              // rows on the screen, at least; one with a sound always shows
@@ -127,7 +127,7 @@ struct Accent
 struct Corner
 {
     bool riser = false;                                         // which of the two it is
-    bool on = false, withFill = false;                          // withFill: right after the fill, wherever that is, instead of every n bars
+    bool withFill = false;                                      // withFill: right after the fill, wherever that is, instead of every n bars
     int every = 4, shown = 1;
     std::array<Accent, maxRows> rows;
     explicit Corner (bool isRiser = false) : riser (isRiser) { rows.fill (Accent (isRiser)); }
@@ -154,7 +154,6 @@ struct Corner
         shown = juce::jmax (1, n - 1);
     }
     bool empty() const { for (auto& r : rows) if (r.sound.path.isNotEmpty()) return false; return true; }
-    bool plays() const { return on && ! empty(); }
 };
 
 constexpr int firstLayer = maxLanes + 1, firstCorner = firstLayer + maxLayers, maxSlots = firstCorner + numCorners * maxRows;
@@ -171,6 +170,8 @@ bool resetCuts (Fill&, int layer, int loopSteps);                               
 bool shuffleCuts (Fill&, int layer, juce::Random&);                                    // what is there now in another order, nothing added or lost. false: nothing to move
 void chopStutter (Fill&, int layer, const std::vector<float>& level);                // repeats that get faster towards the bar line
 
+constexpr int numPages = 2 + numCorners;
+
 struct Project
 {
     std::vector<Lane> lanes;
@@ -181,6 +182,15 @@ struct Project
     float swing = 0.0f, master = 0.0f;                          // 0..1, dB
     double bpm = 176.0;                                         // used while the DAW is stopped; follows the DAW
     bool followHost = true;                                     // play the pattern when the DAW plays
+    std::array<bool, numPages> sounds { { true, true, true, true } };           // drums, fill, cymbals, risers: which of them are heard. Nothing but their buttons (and an export) changes it
+    bool plays (int page) const                                 // heard, and there is something to hear
+    {
+        if (! sounds[(size_t) page]) return false;
+        if (page == 1) return ! fill().empty();
+        if (page >= 2) return ! corners[(size_t) page - 2].empty();
+        for (auto& l : pattern().steps) for (auto& x : l) if (x.vel > 0) return true;
+        return false;
+    }
 
     Pattern& pattern()             { return patterns[(size_t) current]; }
     const Pattern& pattern() const { return patterns[(size_t) current]; }

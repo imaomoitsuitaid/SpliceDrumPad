@@ -179,6 +179,10 @@ public:
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
         juce::Label everyLabel, barsLabel, lengthLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
+        int moveLayer = -1, moveFrom = -1, movedBy = 0;         // a cut (with Shift the whole layer) being dragged to the side
+        bool moveAll = false, moveCopy = false;
+        std::array<Cut, fillCells> beforeMove {};
+        void moveCuts (const juce::MouseEvent&);
         std::array<float, maxLayers> light {};
         std::array<int, maxLayers> seen {};
         struct Peaks { LoopPtr of; std::vector<float> values; };

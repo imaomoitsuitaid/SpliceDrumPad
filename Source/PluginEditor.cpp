@@ -1003,6 +1003,12 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
             lastPainted = spot.cell + 1;
             mouseDrag (e);
         }
+        else
+        {
+            ed.proc.endGroup();
+            moveLayer = spot.layer; moveFrom = spot.cell; movedBy = 0; moveAll = moveCopy = false;
+            beforeMove = l.cuts;
+        }
         ed.detail.repaint();
         repaint();
         if (! ed.isPlaying()) ed.proc.previewLane (slot, spot.cell);
@@ -1024,6 +1030,7 @@ void SpliceDrumPadEditor::FillView::mouseDown (const juce::MouseEvent& e)
 
 void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (moveLayer >= 0) { moveCuts (e); return; }
     if (paintLayer < 0) return;
     const auto spot = find ({ e.x, row (paintLayer).getCentreY() });
     if (spot.zone != cells || spot.cell == lastPainted) return;
@@ -1038,7 +1045,40 @@ void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
     }, "cut");
 }
 
-void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&) { paintLayer = -1; ed.proc.endGroup(); }
+// Every step starts from the cuts as they were, so what the dragged one passes over comes back
+void SpliceDrumPadEditor::FillView::moveCuts (const juce::MouseEvent& e)
+{
+    const int first = ed.proc.project().fill().firstCell();
+    const int to = find ({ juce::jmax (e.x, headWidth), row (moveLayer).getCentreY() }).cell, by = to - moveFrom;
+    const bool all = e.mods.isShiftDown(), copy = ! all && e.mods.isCtrlDown();
+    if (by == movedBy && (by == 0 || (all == moveAll && copy == moveCopy))) return;
+    movedBy = by; moveAll = all; moveCopy = copy;
+    ed.proc.edit ([&] (Project& p)
+    {
+        auto& cuts = p.fill().layers[(size_t) moveLayer].cuts;
+        cuts = beforeMove;
+        if (all)
+            for (int c = first; c < fillCells; ++c) cuts[(size_t) c] = c - by >= first && c - by < fillCells ? beforeMove[(size_t) (c - by)] : Cut {};
+        else if (by != 0)
+        {
+            if (! copy) cuts[(size_t) moveFrom] = {};
+            cuts[(size_t) to] = beforeMove[(size_t) moveFrom];
+        }
+    }, "cutmove");
+    current = to;
+    setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    ed.message (all ? "Moving the whole layer" : copy ? "Copying this cut" : "Moving this cut.  Shift: the whole layer.  Ctrl: a copy");
+    ed.detail.repaint();
+    repaint();
+}
+
+void SpliceDrumPadEditor::FillView::mouseUp (const juce::MouseEvent&)
+{
+    if (moveLayer >= 0 && movedBy != 0 && ! ed.isPlaying()) ed.proc.previewLane (firstLayer + moveLayer, current);
+    paintLayer = moveLayer = -1;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    ed.proc.endGroup();
+}
 
 void SpliceDrumPadEditor::FillView::mouseDoubleClick (const juce::MouseEvent& e) { if (find (e.getPosition()).zone == cells) silence(); }
 
@@ -1064,8 +1104,8 @@ juce::String SpliceDrumPadEditor::FillView::getTooltip()
         case mute:  return "Mute";
         case solo:  return "Solo";
         case cells: return ed.proc.project().fill().layers[(size_t) spot.layer].sound.loop
-                             ? "Click: select, then click the waveform below to choose the part that plays here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards"
-                             : "Click: play here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards";
+                             ? "Drag to the side: move it (Shift: the whole layer, Ctrl: a copy).  Click: select, then click the waveform below to choose the part that plays here.  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards"
+                             : "Click: play here.  Drag to the side: move it (Shift: the whole layer, Ctrl: a copy).  Double-click: silent.  Mouse wheel: strength.  Right-click: repeats, backwards";
         case none:  break;
     }
     return {};

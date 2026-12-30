@@ -753,6 +753,37 @@ int main (int argc, char** argv)
             shoot (juce::String (argv[2]).replace (".png", "-fill.png"));
             e->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
             check (p.project().fill().layers[0].cuts[28].vel == 0, "Delete silences the cell");
+            {
+                // dragging cuts to the side
+                auto drag = [&] (std::initializer_list<int> way, juce::ModifierKeys mods)
+                {
+                    const auto now = juce::Time::getCurrentTime();
+                    auto at = [&] (int c, bool moved) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), e->fill.cell (0, c).getCentre(), mods, 1.0f, 0, 0, 0, 0, &e->fill, &e->fill, now, e->fill.cell (0, *way.begin()).getCentre(), now, 1, moved); };
+                    e->fill.mouseDown (at (*way.begin(), false));
+                    for (int c : way) e->fill.mouseDrag (at (c, true));
+                    e->fill.mouseUp (at (*(way.end() - 1), true));
+                };
+                const auto left = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+                const auto& now = p.project().fill().layers[0].cuts;
+                const auto was = now;
+                const int first = p.project().fill().firstCell();
+                drag ({ 29, 30, 31, 28 }, left);
+                auto want = was; want[28] = was[29]; want[29] = {};
+                check (now == want && e->fill.current == 28 && was[29].roll == 3, "a cut is dragged to another cell, those it passed over are back");
+                p.undo();
+                check (now == was, "one undo step");
+                drag ({ 29, 26 }, left.withFlags (juce::ModifierKeys::ctrlModifier));
+                want = was; want[26] = was[29];
+                check (now == want, "Ctrl: a copy");
+                p.undo();
+                drag ({ 29, 31 }, left.withFlags (juce::ModifierKeys::shiftModifier));
+                bool ok = first <= 26 && now[(size_t) first].vel == 0 && now[(size_t) first + 1].vel == 0;
+                for (int c = first + 2; c < fillCells; ++c) ok = ok && now[(size_t) c] == was[(size_t) c - 2];
+                check (ok, "Shift: the whole layer");
+                p.undo();
+                drag ({ 29, 30, 29 }, left);
+                check (now == was, "back where it was: nothing changed");
+            }
             e->drumsTab.onClick();
             check (! e->inFill() && e->selected == 1, "back to the drums");
             p.edit ([] (Project& q) { q.fills = {}; });

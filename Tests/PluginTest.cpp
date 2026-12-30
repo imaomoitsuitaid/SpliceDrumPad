@@ -520,7 +520,8 @@ int main (int argc, char** argv)
             g.edit ([ri] (Project& q) { q.at (ri).path.clear(); });
             check (g.addRandom (3, false, true) == ri && g.project().at (ri).path == riser.getFullPathName(), "a random riser goes into the first row if that is empty");
             g.undo(); check (g.project().at (ri).path.isEmpty(), "one undo step"); g.undo();
-            check (g.addRandom (2, true, false) == -2 && g.addRandom (1, false, false) == firstLayer + g.project().fill().numLayers() - 1 && g.project().at (firstLayer + g.project().fill().numLayers() - 1).kind == Kind::fill, "a random fill in a new layer");
+            const int none2 = g.addRandom (2, true, false), added = g.addRandom (1, false, false);
+            check (none2 == -2 && added == firstLayer + g.project().fill().numLayers() - 1 && g.project().at (added).kind == Kind::fill, "a random fill in a new layer");
             g.undo();
             g.edit ([] (Project& q) { q.pattern().steps[0][3] = { 100, 1 }; });
             for (int page = 0; page < 4; ++page)

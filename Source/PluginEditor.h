@@ -249,7 +249,7 @@ public:
         void addRow();
         void addRandom();
         void chose (int r, const juce::String& done);
-        void setStep (int r, int c, int vel) { ed.proc.edit ([=, this] (Project& p) { p.corners[(size_t) corner].rows[(size_t) r].steps[(size_t) c] = (juce::uint8) juce::jlimit (0, 127, vel); }, "corner"); }
+        void setStep (int r, int c, int vel) { ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].rows[(size_t) r].steps[(size_t) c] = (juce::uint8) juce::jlimit (0, 127, vel); }, "corner"); }
 
         SpliceDrumPadEditor& ed;
         const int corner;

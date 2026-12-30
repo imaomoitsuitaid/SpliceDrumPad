@@ -1513,9 +1513,9 @@ SpliceDrumPadEditor::CornerView::CornerView (SpliceDrumPadEditor& e, int c) : ed
     barsLabel.setText ("bars", juce::dontSendNotification);
     for (auto* l : { &everyLabel, &barsLabel }) l->setFont (font (12.5f));
     on.setTooltip ("On: they play whenever the DAW plays");
-    on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([=, this] (Project& p) { p.corners[(size_t) corner].on = b; }); };
+    on.onClick = [this] { const bool b = on.getToggleState(); ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].on = b; }); };
     withFill.setTooltip ("On: the bar is the one right after the fill, as often as the fill on its page is set to come. With \"Only on MIDI notes\" there: after the notes that last up to a bar line.");
-    withFill.onClick = [this] { const bool b = withFill.getToggleState(); ed.proc.edit ([=, this] (Project& p) { p.corners[(size_t) corner].withFill = b; }); };
+    withFill.onClick = [this] { const bool b = withFill.getToggleState(); ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].withFill = b; }); };
     copyRow.setTooltip ("The selected layer once more, with its sound, settings and steps");
     removeRow.setTooltip ("Takes the selected layer away");
     copyRow.onClick = [this] { const int r = rowOf (ed.selected); chose (ed.proc.duplicateRow (corner, r), "Layer " + juce::String (r + 1) + " is there twice now"); };

@@ -53,6 +53,7 @@ struct ReaperHost::Functions
     double (*GetMediaTrackInfo_Value) (void*, const char*);
     bool   (*SetMediaTrackInfo_Value) (void*, const char*, double);
     bool   (*GetSetMediaTrackInfo_String) (void*, const char*, char*, bool);
+    int    (*TrackFX_GetInstrument) (void*);
     void*  (*AddMediaItemToTrack) (void*);
     bool   (*SetMediaItemInfo_Value) (void*, const char*, double);
     void*  (*AddTakeToMediaItem) (void*);
@@ -84,7 +85,7 @@ void ReaperHost::setIHostApplication (Steinberg::FUnknown* host)
     #define SDP_GET(name) all = (*(void**) &f->name = reaper->getReaperApi (#name)) != nullptr && all;
     SDP_GET (GetMainHwnd) SDP_GET (GetMousePosition) SDP_GET (GetThingFromPoint) SDP_GET (GetSet_ArrangeView2) SDP_GET (SnapToGrid) SDP_GET (GetToggleCommandState)
     SDP_GET (GetCursorPosition) SDP_GET (CountTracks) SDP_GET (InsertTrackAtIndex) SDP_GET (GetTrack) SDP_GET (GetMediaTrackInfo_Value)
-    SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (AddMediaItemToTrack)
+    SDP_GET (SetMediaTrackInfo_Value) SDP_GET (GetSetMediaTrackInfo_String) SDP_GET (TrackFX_GetInstrument) SDP_GET (AddMediaItemToTrack)
     SDP_GET (SetMediaItemInfo_Value) SDP_GET (AddTakeToMediaItem) SDP_GET (PCM_Source_CreateFromFile) SDP_GET (SetMediaItemTake_Source)
     SDP_GET (SetMediaItemTakeInfo_Value) SDP_GET (GetSetMediaItemTakeInfo_String) SDP_GET (TimeMap2_timeToQN) SDP_GET (TimeMap2_QNToTime)
     SDP_GET (SelectAllMediaItems) SDP_GET (Undo_OnStateChange2) SDP_GET (Undo_BeginBlock2) SDP_GET (Undo_EndBlock2) SDP_GET (PreventUIRefresh) SDP_GET (TrackList_AdjustWindows)
@@ -106,7 +107,7 @@ static bool isTrackView (void* main, int x, int y)
    #endif
 }
 
-ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, const juce::String& undoName, const std::function<void()>& alsoInThisStep)
+ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>& tracks, bool onNewTracks, const juce::String& undoName, const std::function<void()>& alsoInThisStep)
 {
     if (! ready) return Result::failed;
     int x = 0, y = 0;
@@ -126,6 +127,37 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
 
     const int number = under != nullptr ? (int) f->GetMediaTrackInfo_Value (under, "IP_TRACKNUMBER") : 0;       // -1 = master
     int index = number > 0 ? number : number < 0 ? 0 : f->CountTracks (nullptr);
+    std::vector<void*> places (tracks.size(), nullptr);         // nullptr: a new track
+    if (! onNewTracks)
+    {
+        if (number <= 0) return Result::notOnTrack;
+        struct Free { void* track; juce::String name; int number; };
+        std::vector<Free> free;                                 // audio on a track with an instrument would not be heard
+        juce::String dropped;
+        for (int i = 0; i < f->CountTracks (nullptr); ++i)
+        {
+            auto* t = f->GetTrack (nullptr, i);
+            std::vector<char> text (4096, 0);
+            f->GetSetMediaTrackInfo_String (t, "P_NAME", text.data(), false);
+            const auto name = juce::String::fromUTF8 (text.data()).trim();
+            if (i + 1 == number) dropped = name;
+            if (f->TrackFX_GetInstrument (t) < 0 && f->GetMediaTrackInfo_Value (t, "B_SHOWINTCP") > 0.5) free.push_back ({ t, name, i + 1 });
+        }
+        const bool byName = std::any_of (tracks.begin(), tracks.end(), [&] (const ReaperTrackItems& t) { return t.name.equalsIgnoreCase (dropped); });
+        int last = 0;
+        for (size_t k = 0; k < tracks.size(); ++k)
+        {
+            auto best = free.end();
+            for (auto i = free.begin(); i != free.end(); ++i)
+                if (byName ? i->name.equalsIgnoreCase (tracks[k].name) && (best == free.end() || std::abs (i->number - number) < std::abs (best->number - number))
+                           : i->number >= number && best == free.end()) best = i;
+            if (best == free.end()) continue;
+            places[k] = best->track;
+            last = juce::jmax (last, best->number);
+            free.erase (best);
+        }
+        index = last > 0 ? last : number;
+    }
     const double qn = f->TimeMap2_timeToQN (nullptr, at);
     int made = 0;
     f->PreventUIRefresh (1);
@@ -133,15 +165,21 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
     f->Undo_BeginBlock2 (nullptr);
     f->SelectAllMediaItems (nullptr, false);
     std::vector<void*> forwards, backwards;
-    for (auto& t : tracks)
+    for (size_t k = 0; k < tracks.size(); ++k)
     {
-        f->InsertTrackAtIndex (index, true);
-        auto* track = f->GetTrack (nullptr, index++);
-        if (track == nullptr) continue;
-        std::string name = t.name.toStdString();
-        f->GetSetMediaTrackInfo_String (track, "P_NAME", name.data(), true);
-        f->SetMediaTrackInfo_Value (track, "D_VOL", t.gain);
-        f->SetMediaTrackInfo_Value (track, "D_PAN", t.pan);
+        const auto& t = tracks[k];
+        auto* track = places[k];
+        const bool isNew = track == nullptr;
+        if (isNew)
+        {
+            f->InsertTrackAtIndex (index, true);
+            track = f->GetTrack (nullptr, index++);
+            if (track == nullptr) continue;
+            std::string name = t.name.toStdString();
+            f->GetSetMediaTrackInfo_String (track, "P_NAME", name.data(), true);
+            f->SetMediaTrackInfo_Value (track, "D_VOL", t.gain);
+            f->SetMediaTrackInfo_Value (track, "D_PAN", t.pan);
+        }
         for (auto& i : t.items)
         {
             auto* source = f->PCM_Source_CreateFromFile (i.file.getFullPathName().toRawUTF8());
@@ -157,7 +195,8 @@ ReaperHost::Result ReaperHost::dropAtMouse (const std::vector<ReaperTrackItems>&
             f->SetMediaItemTakeInfo_Value (take, "D_STARTOFFS", i.offset);
             f->SetMediaItemInfo_Value (item, "D_POSITION", f->TimeMap2_QNToTime (nullptr, qn + i.qn));
             f->SetMediaItemInfo_Value (item, "D_LENGTH", i.seconds);
-            f->SetMediaItemInfo_Value (item, "D_VOL", i.gain);
+            f->SetMediaItemInfo_Value (item, "D_VOL", isNew ? i.gain : i.gain * t.gain);      // the faders of a track that was there stay as they are
+            if (! isNew) f->SetMediaItemTakeInfo_Value (take, "D_PAN", t.pan);
             f->SetMediaItemInfo_Value (item, "B_LOOPSRC", i.loop ? 1 : 0);
             f->SetMediaItemInfo_Value (item, "D_FADEINLEN", i.fadeIn ? 0.0015 : 0.0);
             f->SetMediaItemInfo_Value (item, "D_FADEOUTLEN", i.fadeOut);

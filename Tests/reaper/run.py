@@ -89,7 +89,10 @@ def drag(n):
     if n == 2:
         press(r.left + 475, r.top + 103); release()
         shot("fillpage.png")
-    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * (.45 if n == 1 else .25))        # below the tracks, then on the track of the plug-in
+    if n == 3:
+        press(r.left + 380, r.top + 103); release()                                # back to the drums
+        press(r.right - 100, r.top + 103); release(); shot("existing.png")
+    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * { 1: .45, 2: .25, 3: .25, 4: .33 }[n])        # below the tracks, then on the track of the plug-in
     press(x, y)
     for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)
     shot(f"over{n}.png")
@@ -101,11 +104,11 @@ def drag(n):
             u.SetWindowPos(h, 0, o.left, H - 60 - (o.bottom - o.top), 0, 0, 0x0001 | 0x0004); time.sleep(.5); shot(f"said{n}.png")
 
 done = set()
-for i in range(150):
+for i in range(220):
     time.sleep(1)
     answer()
     if i in (6, 20): describe(); shot(f"start{i}.png")
-    for n in (1, 2):
+    for n in (1, 2, 3, 4):
         if (work / f"drag{n}").exists() and n not in done and not any(t.startswith("About REAPER") for _, t, _ in windows()):
             done.add(n); drag(n); (work / f"dropped{n}").touch()
     if (work / "done").exists() or p.poll() is not None: break

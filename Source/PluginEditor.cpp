@@ -1470,6 +1470,11 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &randomAll, (juce::Component*) &templates, (juce::Component*) &clear, (juce::Component*) &addLane, (juce::Component*) &swing, (juce::Component*) &master,
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
+    addChildComponent (existing);
+    existing.setVisible (proc.reaper.available());
+    existing.setToggleState (proc.library.usesExistingTracks(), juce::dontSendNotification);
+    existing.setTooltip ("For \"WAV x lanes\" and \"Fill x layers\".  Off: a new track per sound.  On: drop it on a track of REAPER, and the sounds go on the tracks from there down, one each. If that track is named like one of the sounds (Kick, Snare...), each goes to the track with its name. Sounds without a track get a new one. Faders stay as they are.");
+    existing.onClick = [this] { proc.library.setExistingTracks (existing.getToggleState()); (inFill() ? lastLayer : lastLane) = selected; showFill (inFill()); };
 
     browser.folder.onClick = [this]
     {
@@ -1577,16 +1582,18 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     stemsChip.placesItself = [this]
     {
         if (! proc.reaper.available()) return false;
-        message ("Drop it on the timeline: a track per sound, an item per hit");
+        message (! existing.getToggleState() ? "Drop it on the timeline: a new track per sound, an item per hit"
+                                             : "Drop it on the first track to use: one sound per track from there down.  On a track named like a sound (Kick, Snare...): by name");
         return true;
     };
     stemsChip.place = [this]
     {
+        using Result = ReaperHost::Result;
         const bool ofFill = inFill();
         const auto tracks = proc.exportItems (ofFill);
         if (tracks.empty()) { message ("Nothing to export: this pattern makes no sound yet", true); return; }
-        const auto result = proc.reaper.dropAtMouse (tracks, ofFill ? "Splice Drum Pad: fill as items" : "Splice Drum Pad: pattern as items", stemsChip.dropped);
-        if (result != ReaperHost::Result::done) message (result == ReaperHost::Result::notOnTimeline ? "Drop it on the timeline of REAPER" : "REAPER did not take the items", true);
+        const auto result = proc.reaper.dropAtMouse (tracks, ! existing.getToggleState(), ofFill ? "Splice Drum Pad: fill as items" : "Splice Drum Pad: pattern as items", stemsChip.dropped);
+        if (result != Result::done) message (result == Result::notOnTimeline ? "Drop it on the timeline of REAPER" : result == Result::notOnTrack ? "There is no track here: drop it on a track, or switch off \"On existing tracks\"" : "REAPER did not take the items", true);
     };
     auto files = [] (const juce::File& f) { return f == juce::File() ? juce::StringArray() : juce::StringArray (f.getFullPathName()); };
     auto fillOff = [this] (bool drumsToo)
@@ -1708,7 +1715,7 @@ void SpliceDrumPadEditor::showFill (bool on)
     for (auto* b : barButtons) b->setVisible (! on);
     midiChip.text = on ? "Drums + fill" : "MIDI";    midiChip.sub = on ? "WAV up to the bar line" : "drag to this track";
     wavChip.text = on ? "Fill" : "WAV";              wavChip.sub = on ? "WAV of the fill" : "all in one file";
-    stemsChip.text = on ? "Fill x layers" : "WAV x lanes";  stemsChip.sub = proc.reaper.available() ? "your samples, hit by hit" : on ? "one file per layer" : "one file per lane";
+    stemsChip.text = on ? "Fill x layers" : "WAV x lanes";  stemsChip.sub = proc.reaper.available() ? (existing.getToggleState() ? "to existing tracks" : "to new tracks") : on ? "one file per layer" : "one file per lane";
     midiChip.setTooltip (on ? "The pattern for as many bars as chosen under \"every\", with the fill at its end. Files are kept in Documents/Splice Drum Pad."
                             : "Drop it on the track with this plug-in: the item then plays the sounds. Files are kept in Documents/Splice Drum Pad.");
     for (auto* c : { &midiChip, &wavChip, &stemsChip }) c->repaint();
@@ -1878,6 +1885,7 @@ void SpliceDrumPadEditor::resized()
     line2.removeFromLeft (8);
     templates.setBounds (line2.removeFromLeft (88)); line2.removeFromLeft (4);
     clear.setBounds (line2.removeFromLeft (54));
+    const bool roomBelowChip = line2.getWidth() >= 150;          // else in the row of the tabs
 
     auto bottom = r.removeFromBottom (22);
     addLane.setBounds (bottom.removeFromRight (100));
@@ -1900,6 +1908,7 @@ void SpliceDrumPadEditor::resized()
     auto views = r.removeFromTop (26);
     drumsTab.setBounds (views.removeFromLeft (90)); views.removeFromLeft (4);
     fillTab.setBounds (views.removeFromLeft (90));
+    existing.setBounds (roomBelowChip ? line2.removeFromRight (146) : views.removeFromRight (146));
     r.removeFromTop (5);
     detail.setBounds (r.removeFromBottom (128));
     r.removeFromBottom (8);

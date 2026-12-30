@@ -275,7 +275,7 @@ private:
     juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, clear { "Clear" }, addLane { "+ Add lane" };
     juce::OwnedArray<juce::TextButton> patternButtons, barButtons;
     Knob swing, master;
-    juce::ToggleButton follow { "Play with DAW" };
+    juce::ToggleButton follow { "Play with DAW" }, existing { "On existing tracks" };       // existing: for the drag of single hits, REAPER only
     juce::Label bpm, status, patternLabel, barsLabel;
     DragChip midiChip, wavChip, stemsChip;
     std::unique_ptr<juce::FileChooser> chooser;

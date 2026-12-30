@@ -42,6 +42,9 @@ public:
     void toggleFavourite (const juce::String& path);
     const SampleInfo* find (const juce::String& path) const;
 
+    // Shared by all projects: where the drag into REAPER puts the sounds
+    bool usesExistingTracks() const { return props->getBoolValue ("existingTracks"); }
+    void setExistingTracks (bool b) { props->setValue ("existingTracks", b); }
     void saveNow() { props->saveIfNeeded(); }
 
     static juce::File findSpliceFolder();

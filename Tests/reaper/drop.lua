@@ -110,6 +110,20 @@ local function go()
   t = tracks()
   check(#t == 2 and t[2].name == "Fill 1" and #t[2].items == 3 and t[2].items[3]:find(" back top loop 100%.wav$") ~= nil, "the fill arrives as single cuts, the last one backwards")
   if #t == 2 then render("fill", 1) end
+  -- on tracks that are there: two for three sounds, dropped on the track of the plug-in
+  if #t == 2 then r.DeleteTrack(r.GetTrack(0, 1)) end
+  for i, name in ipairs({ "A", "B" }) do r.InsertTrackAtIndex(i, true) r.GetSetMediaTrackInfo_String(r.GetTrack(0, i), "P_NAME", name, true) end
+  r.Undo_OnStateChange("two tracks") wait(0.5)
+  signal("drag3") waitFor("dropped3")
+  t = tracks()
+  check(#t == 4 and #t[1].items == 0 and t[2].name == "A" and t[2].text:find("kick.wav") ~= nil and t[3].name == "B" and t[3].text:find("snare.wav") ~= nil and t[4].name == "Top loop" and #t[4].items == 2, "existing tracks from there down, not the one of the plug-in, a new one for the rest")
+  check(#t == 4 and r.GetMediaTrackInfo_Value(r.GetTrack(0, 2), "D_VOL") == 1 and t[3].text:find("v0%.50 .*v0%.25 ") ~= nil, "the fader stays, the volume is on the items")
+  if #t > 3 then r.Main_OnCommand(40029, 0) wait(0.5) end
+  check(r.CountTracks(0) == 3 and r.CountMediaItems(0) == 0, "one undo")
+  for i, name in ipairs({ "snare", "Kick" }) do r.GetSetMediaTrackInfo_String(r.GetTrack(0, i), "P_NAME", name, true) end
+  signal("drag4") waitFor("dropped4")
+  t = tracks()
+  check(#t == 4 and t[2].text:find("snare.wav") ~= nil and #t[2].items == 3 and t[3].text:find("kick.wav") ~= nil and #t[3].items == 4 and t[4].name == "Top loop", "by name if the track is named like a sound")
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

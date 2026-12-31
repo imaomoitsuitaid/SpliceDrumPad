@@ -227,7 +227,7 @@ public:
         enum Zone { name, star, dice, mute, solo, cells, none, add, addDice };
         struct Spot { int row = -1; Zone zone = none; int cell = -1; };
         const Corner& data() const { return ed.proc.project().corners[(size_t) corner]; }
-        bool byNote() const { return corner == 1 && ed.proc.project().byMidi && ed.proc.reaper.available(); }       // then the risers end with the notes
+        bool byNote() const { return corner == 1 && ed.endsWithNotes(); }
         int rows() const { return data().numRows(); }
         bool hasAddRow() const { return rows() < maxRows; }
         int slot (int r) const { return cornerSlot (corner, r); }
@@ -340,6 +340,7 @@ public:
     Knob fade;                                                  // on the page of the fill
     juce::ToggleButton existing { "On existing tracks" };
     void layOutMidi();
+    bool endsWithNotes() const { return proc.project().byMidi && proc.reaper.available(); }       // the fill and the risers, instead of every few bars
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers
     void showFill (bool b) { showTab (b ? 1 : 0); }
     int tab() const { return fill.isVisible() ? 1 : cymbals.isVisible() ? 2 : risers.isVisible() ? 3 : 0; }

@@ -42,7 +42,7 @@ bool soundOfNote (const Snapshot&, int channel, int note, int& lane, int& slice)
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
 // Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
-struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; double skip = -1.0;       // slice -1 = one-shot; skip >= 0: a riser, from this second on
+struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; double skip = -1.0;       // slice -1 = one-shot; skip >= 0: a riser or an uncut hit of the fill, from this second on
              float fade = 0.0f; double room = 0.0; };           // see Fill::fade. room: beats up to the next one on this layer, 0 = none (one-shots only)
 void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
 void collectCuts (const Project&, int cell, std::vector<Hit>&);  // the same for one cell of the fill, ppq from the start of the cell
@@ -66,8 +66,10 @@ public:
                        int fillShift = 0;                       // 16ths: this much further on for the fill and what goes by it
                        std::array<bool, numCorners> corners {}; // cymbals, risers
                        int cornerEvery = 0;                     // bars, 0 = as set there
-                       double riseLine = -1.0;                  // >= 0: the risers come once, and this is the line they end on, not every few bars
+                       double endLine = -1.0;                  // >= 0: the fill and the risers come once, and this is the line they end on, not every few bars
+                       bool afterFill = false;                  // with endLine: another one ended where this began, so cymbals "right after the fill" come now
                        int lastHit = 1 << 30; };                // sample after which nothing begins, because it all ends right then
+    static int fillCell (const Fill&, const Transport&, double ppq);     // the cell of the fill that plays there, -1 = none
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
     void preview (SamplePtr);                                   // audio thread
@@ -92,7 +94,7 @@ private:
         double gate = 0.0;                                      // loops: output samples until the slice ends
         juce::uint32 age = 0;
     };
-    void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false, float fade = 0.0f, double room = 0.0);
+    void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false, float fade = 0.0f, double room = 0.0, double skip = 0.0);
     void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false, float fade = 0.0f);
     void playRise (const Snapshot&, int slot, float vel, double skip);
     void releaseLane (int lane, int offset);

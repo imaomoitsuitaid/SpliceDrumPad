@@ -152,6 +152,7 @@ private:
     void playByNotes (juce::AudioBuffer<float>&, const Snapshot&, Engine::Transport&, const juce::MidiBuffer&);
     struct NoteGate
     {
+        bool follows = false;                                   // right after another one, as far as is known
         double line = -1.0;                                     // where the note will end, if the DAW has told. < 0: unknown
         std::bitset<16 * 128> held;
         bool open = false, running = false;

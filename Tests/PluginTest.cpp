@@ -538,7 +538,40 @@ int main (int argc, char** argv)
             {
                 const auto items = g.exportItems (std::vector<DawNote> { { 1.5, 9.0, 1, 40, 100 } });
                 std::vector<double> got; for (auto& t : items) for (auto& x : t.items) got.push_back (x.qn);
-                check (got == std::vector<double> { 4.0, 5.5, 6.5, 8.0 }, "MIDI to tracks: no drums where the fill plays");
+                check (got == std::vector<double> { 1.5, 2.5, 4.0, 5.5, 6.5, 8.0 }, "MIDI to tracks: no drums where the fill plays, at the end of the note");
+            }
+            {
+                // ---- where the DAW tells how long the notes are, the fill ends with the note ----
+                const auto told = [&] (std::vector<std::array<double, 3>> list, double from = 0.0)
+                {
+                    std::vector<DawNote> known;
+                    for (auto& x : list) known.push_back ({ x[0] / 4, (x[1] - x[0]) / 4, 1, (int) x[2], 100 });
+                    g.setDawNotes (known);
+                    if (from > 0.0) return play (g, sr, bpm, from / 4, 60 * st / sr, nullptr);
+                    return run (notes (list), 60);
+                };
+                const auto keep = g.project();
+                // (the phrase in the last 8 steps: 0 3 4 6)
+                at (told ({ { 6, 42, 40 } }), { 6, 10, 16, 22, 26, 32, 34, 37, 38, 40 }, "fill by note: at the end of the note, the drums up to there");
+                at (told ({ { 6, 42, 40 } }, 33.0), { 1, 4, 5, 7 }, "playback from just before it");
+                g.edit ([] (Project& q) { q.sounds[0] = false; });
+                at (told ({ { 6, 42, 40 } }), { 34, 37, 38, 40 }, "alone: once");
+                at (told ({ { 5.3, 30.6, 40 } }), { 22.6, 25.6, 26.6, 28.6 }, "off the grid: its end is the end of the note");
+                at (told ({ { 10, 15, 40 } }), { 10, 11, 13 }, "a short note: the last part of it");
+                at (told ({ { 0, 16, 40 }, { 16, 30, 43 } }), { 8, 11, 12, 14, 22, 25, 26, 28 }, "every note has its own");
+                check (told ({ { 6, 42, 40 } }).getMagnitude ((int) (42 * st + 0.006 * sr), (int) (10 * st)) == 0.0f, "nothing after the note");
+                g.edit ([] (Project& q) { q.swing = 1.0f; });
+                at (told ({ { 6, 42, 40 } }), { 34, 37 + 1.0 / 3, 38, 40 }, "with swing");
+                g.edit ([&] (Project& q) { q = keep; q.sounds[0] = false; });
+                g.setLaneSample (f0, info (kick));
+                g.edit ([] (Project& q) { auto& x = q.fill().layers[0]; x.sound.length = 1.0f; x.cuts = plainCuts (false, 16, 8); });
+                {
+                    const auto whole = told ({ { 6, 42, 40 } }), part = told ({ { 33.5 + 1, 42, 40 } });
+                    const auto a = whole.getRMSLevel (0, (int) (34.7 * st), (int) (0.2 * st)), b = part.getRMSLevel (0, (int) (34.7 * st), (int) (0.2 * st));
+                    check (a > 1.0e-4f && std::abs (a - b) < a * 0.02f, "an uncut hit longer than the note: from its middle " + juce::String (a, 4) + " " + juce::String (b, 4));
+                }
+                g.setDawNotes ({});
+                g.edit ([&] (Project& q) { q = keep; });
             }
             g.edit ([] (Project& q) { q.fill().length = 16; q.sounds[1] = false; });
             at (run (notes ({ { 6, 18, 40 } }), 44), { 6, 10, 16 }, "MIDI only: the pattern begins with the note, although Play with DAW is off");
@@ -644,6 +677,12 @@ int main (int argc, char** argv)
                 {
                     const auto b = told ({ { 5, 28, 40 } });
                     check (b.getMagnitude ((int) (28 * st + 0.006 * sr), (int) (10 * st)) == 0.0f, "nothing after the note");
+                }
+                {
+                    const auto was = g.project();
+                    g.edit ([] (Project& q) { q.sounds[2] = true; q.sounds[3] = false; q.corners[0].withFill = true; });
+                    at (told ({ { 0, 16, 40 }, { 16, 30, 43 }, { 40, 50, 43 } }), { 16 }, "cymbals right after the fill: where the next note follows at once");
+                    g.edit ([&] (Project& q) { q = was; });
                 }
                 g.setDawNotes ({});
                 at (run (notes ({ { 5, 23, 40 } }), 60), { 9, 17, 19 }, "from a keyboard: every few bars, as before");

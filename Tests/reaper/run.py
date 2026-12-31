@@ -63,6 +63,8 @@ with wave.open(str(riser), "wb") as w:
     + '<Risers upToLine="1" every="4"><Row kind="FX" path="%s" length="1" steps="%s7f"/></Risers></SpliceDrumPad>' % (riser, "00" * 15), encoding="utf-8")
 def steps(on): return "".join("%02x%x" % on[i] if i in on else "001" for i in range(64))
 def cuts(on): return "".join("%02x%x%x%03x" % on[i] if i in on else "0010000" for i in range(32))
+(work / "onlyfill.xml").write_text('<?xml version="1.0" encoding="UTF-8"?> <SpliceDrumPad version="1" bpm="120" followHost="1" onlyOnMidi="1" hear_drums="0" hear_fill="1" hear_cymbals="0" hear_risers="0">'
+    + '<Fill stopDrums="1" every="4" length="8"><Layer kind="Fill" path="%s" loop="1" length="1" cuts="%s"/></Fill></SpliceDrumPad>' % (loop, cuts({24: (127, 1, 0, 0), 28: (127, 1, 0, 4), 31: (127, 1, 0, 7)})), encoding="utf-8")
 lane = '<Lane kind="{}" path="{}" loop="{}" length="1"/>'
 (work / "state.xml").write_text('<?xml version="1.0" encoding="UTF-8"?> <SpliceDrumPad version="1" bpm="120" followHost="1">'
     + lane.format("Kick", kick, 0) + lane.format("Snare", snare, 0).replace("/>", ' pitch="12" volume="-6"/>') + lane.format("Top loop", loop, 1)
@@ -164,6 +166,9 @@ try:
     print("       both:", [(round(x, 2), round(y, 2)) for x, y in same][:30])
     check(b and b[-1] < 4.33 and sum(abs(x - y) for x, y in same) < .1 * sum(x for x, _ in same), "from the middle of the note: in time with its start")
     check(not c, "silent after it")
+    a = loud("fill-by-note.wav", 6)
+    print("       fill:", a)
+    check(a and all(any(abs(x - at) < .03 for x in a) for at in (3.3, 3.8, 4.175)) and 3.27 < a[0] and a[-1] < 4.32 and not any(3.45 < x < 3.77 or 3.95 < x < 4.15 for x in a), "the fill ends with the note")
     a, b = loud("rise.wav", 6), loud("rise-middle.wav", 2.2, 3.8)
     print("       riser:", a, "from its middle:", b)
     ends = [round(level("rise.wav", 3.3 + x, 3.34 + x), 3) for x in (0, .3, .6, .95)]

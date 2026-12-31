@@ -808,7 +808,7 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     {
         auto* b = every.add (new juce::TextButton (juce::String (bars)));
         addAndMakeVisible (b);
-        b->setTooltip ("The fill ends on every " + (bars == 1 ? juce::String() : bars == 2 ? juce::String ("2nd ") : juce::String (bars) + "th ") + "bar line, counted from the start of the song. With \"Only on MIDI\" it begins with the note, and again after this many bars");
+        b->setTooltip ("The fill ends on every " + (bars == 1 ? juce::String() : bars == 2 ? juce::String ("2nd ") : juce::String (bars) + "th ") + "bar line, counted from the start of the song. With \"Only on MIDI\" in REAPER it comes once, at the end of the note");
         b->onClick = [this, bars] { ed.proc.edit ([&] (Project& p) { p.fill().every = bars; p.fill().length = juce::jmin (p.fill().length, bars * 16); }); };
     }
     for (int n : { 4, 8, 16, 32 })
@@ -878,7 +878,8 @@ void SpliceDrumPadEditor::FillView::refresh()
         fills[i]->setToggleState (i == p.currentFill, juce::dontSendNotification);
         fills[i]->setColour (juce::TextButton::textColourOffId, p.fills[(size_t) i].empty() ? C::dim.withAlpha (0.7f) : C::text);
     }
-    for (int i = 0; i < every.size(); ++i) every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification);
+    for (int i = 0; i < every.size(); ++i) { every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification); every[i]->setEnabled (! ed.endsWithNotes()); }
+    for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! ed.endsWithNotes());
     for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
     for (int i = 0; i < grids.size(); ++i) grids[i]->setToggleState (f.grid == i + 1, juce::dontSendNotification);
     stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
@@ -983,6 +984,7 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
     g.setColour (C::dim);
     g.setFont (font (11.0f));
     if (note.getWidth() > 130 && ! ed.proc.project().sounds[1]) g.drawFittedText ("Silent: the speaker beside \"Fill\" is off", note, juce::Justification::centredRight, 2);
+    else if (note.getWidth() > 130 && ed.endsWithNotes()) g.drawFittedText ("\"Only on MIDI\" is on: the right edge is the end of the note", note, juce::Justification::centredRight, 2);
     const auto snap = ed.proc.getSnapshot();
     const int grid = f.grid, playing = ed.proc.playingCell() < 0 ? -1 : ed.proc.playingCell() / grid * grid, first = f.firstCell();
     g.setFont (font (11.0f));
@@ -2030,7 +2032,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
     addAndMakeVisible (byMidi);
-    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step on the left, the fill too, and stop where it ends. \"every\" counts from the start of the note. Risers end where the note ends (in REAPER, where that is known beforehand).");
+    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step on the left, and stop where it ends. The fill and the risers end exactly where the note ends (in REAPER, where that is known beforehand; elsewhere \"every\" counts from the start of the note).");
     byMidi.onClick = [this]
     {
         const bool b = byMidi.getToggleState();

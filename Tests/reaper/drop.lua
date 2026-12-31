@@ -182,6 +182,8 @@ local function go()
   render("note", 0) render("note-middle", 0, 2.65) render("note-after", 0, 4.4)        -- run.py looks at them
   check(load("riser.xml"), "a riser alone, by note") wait(2)
   render("rise", 0) render("rise-middle", 0, 3.8)
+  check(load("onlyfill.xml"), "a fill alone, by note") wait(2)
+  render("fill-by-note", 0)
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

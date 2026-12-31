@@ -298,7 +298,7 @@ static void setPan (float dB, float pan, float vel, float& l, float& r)
     r = g * juce::jmin (1.0f, 1.0f + pan);
 }
 
-void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool back, float fade, double room)
+void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool back, float fade, double room, double skip)
 {
     const auto& l = s.project.at (lane);
     const auto& smp = s.samples[(size_t) lane];
@@ -324,7 +324,8 @@ void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool 
         v.stop = room > 0.0 ? juce::jmin (v.length, room * 60.0 / bpmNow * sr) : v.length;
         v.fade = v.stop * fade;
     }
-    v.gain = l.start > 0.0f || v.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
+    if (skip > 0.0) v.played = skip * sr;
+    v.gain = l.start > 0.0f || skip > 0.0 || v.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
     v.slope = (float) (1.0 / (0.001 * sr));
     hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
 }
@@ -484,6 +485,13 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
     }
 }
 
+int Engine::fillCell (const Fill& f, const Transport& t, double ppq)
+{
+    if (t.endLine < 0.0) return f.cellAt ((juce::int64) std::floor (ppq * 4.0 + 1.0e-6) + t.fillShift, t.every);
+    const auto at = (int) std::floor ((ppq - t.endLine) * 4.0 + 1.0e-6) + fillCells;
+    return at >= f.firstCell() && at < fillCells ? at : -1;
+}
+
 void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snapshot& s, const Transport& t, const juce::MidiBuffer* midi)
 {
     const auto& p = s.project;
@@ -523,12 +531,13 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         const auto period = [&] (int c) { return (juce::int64) 16 * (t.cornerEvery > 0 ? t.cornerEvery : follows (c) ? (t.every > 0 ? t.every : fill.every) : p.corners[(size_t) c].every); };
         const auto cornerCell = [&] (int c, juce::int64 k)      // -1: not in that bar
         {
-            if (c == 1 && t.riseLine >= 0.0)
+            if (c == 1 && t.endLine >= 0.0)
             {
-                const auto at = (int) std::floor (((double) k * 0.25 - t.riseLine) * 4.0 + 1.0e-6) + cornerCells;
+                const auto at = (int) std::floor (((double) k * 0.25 - t.endLine) * 4.0 + 1.0e-6) + cornerCells;
                 return at >= 0 && at < cornerCells ? at : -1;
             }
             const auto n = period (c);
+            if (follows (c) && t.endLine >= 0.0) return t.afterFill && k >= 0 && k < cornerCells ? (int) k : -1;
             if (follows (c)) k += t.fillShift;
             if (c == 1) return k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
             const auto at = k < (follows (c) ? n : 0) ? -1 : k % n;
@@ -556,7 +565,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     add (grid);
                 }
             }
-            const int cell = ! t.fill ? -1 : fill.cellAt (k + t.fillShift, t.every);
+            const int cell = ! t.fill ? -1 : fillCell (fill, t, (double) k * 0.25);
             if (t.pattern && t.drums && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
@@ -564,11 +573,38 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                 collectHits (p, (int) (k - cycle * steps), hits);
                 add (cycle * patLen);
             }
-            if (cell >= 0)
+            if (cell >= 0 && t.endLine < 0.0)
             {
                 hits.clear();
                 collectCuts (p, cell, hits);
                 add ((double) k * 0.25);
+            }
+        }
+        if (t.fill && t.endLine >= 0.0)
+        {
+            // the fill up to that line, which may be anywhere
+            const double base = t.endLine - fillCells * 0.25;
+            const auto add = [&] (const Hit& h, double when)
+            {
+                if (s.audible (h.lane) && num < events.size()) events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), h };
+            };
+            for (int c = juce::jmax (fill.firstCell(), (int) std::floor ((from - base) * 4.0) - 2); c < fillCells && base + c * 0.25 < to; ++c)
+            {
+                hits.clear();
+                collectCuts (p, c, hits);
+                for (auto& h : hits) if (const double when = base + c * 0.25 + h.ppq; when >= from - 1.0e-9 && when < to - 1.0e-9) add (h, when);
+            }
+            // a hit that is not cut up and began before the note: from its middle
+            for (int i = 0; ! goesOn && i < maxLayers; ++i)
+            {
+                const auto& l = fill.layers[(size_t) i];
+                int only = -1, n = 0;
+                for (int c = fill.firstCell(); c < fillCells; ++c) if (l.cuts[(size_t) c].vel > 0) { only = c; ++n; }
+                if (n != 1 || l.sound.loop) continue;
+                hits.clear();
+                collectCuts (p, only, hits);
+                for (auto h : hits)
+                    if (const double when = base + only * 0.25 + h.ppq; h.lane == firstLayer + i && ! h.retrigger && when < from - 1.0e-9) { h.skip = (from - when) * 60.0 / t.bpm; add (h, from); }
             }
         }
         // risers: they begin so that they end on their step. Played from the middle: at the place where they would be.
@@ -589,9 +625,9 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                         events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - now) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
                 };
                 const double after = riseEnd (c);               // the bar line, or before it
-                if (t.riseLine >= 0.0)
+                if (t.endLine >= 0.0)
                 {
-                    const double end = t.riseLine + after, begin = end - seconds * perSecond;
+                    const double end = t.endLine + after, begin = end - seconds * perSecond;
                     if (begin >= from - 1.0e-9 && begin < to - 1.0e-9) put (begin + shift, end + shift);
                     else if (! (goesOn && riseOn) && begin < from && end > from) put (now, end + shift);
                     continue;
@@ -618,8 +654,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             const auto& h = events[next].hit;
             if (events[next].offset > t.lastHit) continue;
             renderTo (events[next].offset);
-            if (h.skip >= 0.0) playRise (s, h.lane, (float) h.vel / 127.0f, h.skip);
-            else if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back, h.fade, h.room);
+            if (h.skip >= 0.0 && ! isLayer (h.lane)) playRise (s, h.lane, (float) h.vel / 127.0f, h.skip);
+            else if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back, h.fade, h.room, juce::jmax (0.0, h.skip));
             else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back, h.fade);
         }
     };
@@ -634,7 +670,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             if (! m.isNoteOnOrOff()) continue;
             if (m.isNoteOn() && ! t.drums) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
-            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0) + t.fillShift, t.every) >= quietFrom) continue;
+            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fillCell (fill, t, start + pos * ppqPerSample + 0.01) >= quietFrom) continue;
             int note = -1, slice = -1;
             if (! soundOfNote (s, m.getChannel(), m.getNoteNumber(), note, slice)) continue;
             if (slice >= 0)
@@ -767,7 +803,7 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, const std::vector
             const double length = x.second - x.first;
             for (int k = 0; k * 0.25 < length - 1.0e-6; ++k)
             {
-                if (fillPlays && fill.cellAt (k + fill.every * 16 - fill.length) >= quietFrom) continue;
+                if (fillPlays && k * 0.25 - length + 1.0e-6 >= (quietFrom - fillCells) * 0.25) continue;
                 const auto n = hits.size();
                 collectHits (p, k % p.pattern().numSteps(), hits);
                 for (auto i = n; i < hits.size(); ++i) hits[i].ppq += (k - k % p.pattern().numSteps()) * 0.25;

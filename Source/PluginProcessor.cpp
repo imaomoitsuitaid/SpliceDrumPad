@@ -587,7 +587,7 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const auto k = (juce::int64) std::floor (t.ppq * 4.0);
     const int steps = s->project.pattern().numSteps();
     shownStep = t.playing && t.pattern ? (int) (((k % steps) + steps) % steps) : -1;
-    shownCell = t.playing && t.fill ? fill.cellAt (k + t.fillShift, t.every) : -1;
+    shownCell = t.playing && t.fill ? Engine::fillCell (fill, t, t.ppq) : -1;
 }
 
 void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, const Snapshot& s, Engine::Transport& t, const juce::MidiBuffer& midi)
@@ -595,7 +595,7 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
     const int n = buffer.getNumSamples();
     const double start = t.ppq, perSample = t.bpm / 60.0 / sr;
     t.pattern = true;
-    // The fill begins with the note, at its first cell. With drums it comes again every few bars, without them it goes round
+    // Where the end of the note is not known, the fill begins with it, at its first cell. With drums it comes again every few bars, without them it goes round
     const auto& fill = s.project.fill();
     if (! s.project.plays (0) && s.project.plays (1)) t.every = (fill.length + 15) / 16;
     t.fillShift = (t.every > 0 ? t.every : fill.every) * 16 - fill.length;
@@ -608,13 +608,15 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
         if (known != nullptr) for (auto& x : known->notes) if (x.ppq < q - 0.01 && x.ppq + x.length > q + 0.01) found = &x;
         return found;
     };
-    // The risers end where the note ends. Only the DAW can know that beforehand; from a keyboard they come every few bars
+    // The fill and the risers end where the note ends. Only the DAW can know that beforehand; from a keyboard they come every few bars
     const auto findEnd = [&]
     {
         if (known == nullptr) return;                           // (or busy: what was known stays)
         gate.line = -1.0;
+        gate.follows = false;
         double nearest = chordTime * 1.1;
         for (auto& x : known->spans) if (const double d = std::abs (x.first - gate.anchor); d < nearest) { nearest = d; gate.line = x.second; }
+        for (auto& x : known->spans) gate.follows = gate.follows || (x.first < gate.anchor - chordTime && std::abs (x.second - gate.anchor) < chordTime);
     };
     int at = 0;
     // stops: a note ends or begins there. A step at that very place belongs to what comes then, not to what ends
@@ -623,14 +625,16 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
         while (at < to)
         {
             int end = to;
-            const bool ends = gate.open && gate.end > 0.0 && start + to * perSample >= gate.end;
-            if (ends) end = juce::jlimit (at, to, (int) std::ceil ((gate.end - start) / perSample - 1.0e-6));
+            const double close = gate.end - 3.0 * perSample;     // (as with a note off, see below)
+            const bool ends = gate.open && gate.end > 0.0 && start + to * perSample >= close;
+            if (ends) end = juce::jlimit (at, to, (int) std::ceil ((close - start) / perSample - 1.0e-6));
             if (end > at)
             {
                 juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), at, end - at);
                 t.playing = gate.open;
                 t.ppq = juce::jmax (0.0, start + at * perSample - gate.anchor);
-                t.riseLine = gate.open && gate.line > gate.anchor ? gate.line - gate.anchor : -1.0;
+                t.endLine = gate.open && gate.line > gate.anchor ? gate.line - gate.anchor : -1.0;
+                t.afterFill = gate.follows;
                 t.lastHit = end - at - 1 - (stops || ends ? juce::roundToInt (0.001 * sr) : 0);
                 engine.process (part, end - at, s, t, nullptr);
                 at = end;

@@ -808,7 +808,7 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
     {
         auto* b = every.add (new juce::TextButton (juce::String (bars)));
         addAndMakeVisible (b);
-        b->setTooltip ("The fill ends on every " + (bars == 1 ? juce::String() : bars == 2 ? juce::String ("2nd ") : juce::String (bars) + "th ") + "bar line, counted from the start of the song");
+        b->setTooltip ("The fill ends on every " + (bars == 1 ? juce::String() : bars == 2 ? juce::String ("2nd ") : juce::String (bars) + "th ") + "bar line, counted from the start of the song. With \"Only on MIDI\" it begins with the note, and again after this many bars");
         b->onClick = [this, bars] { ed.proc.edit ([&] (Project& p) { p.fill().every = bars; p.fill().length = juce::jmin (p.fill().length, bars * 16); }); };
     }
     for (int n : { 4, 8, 16, 32 })
@@ -2008,7 +2008,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
     addAndMakeVisible (byMidi);
-    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step, and stop where it ends. \"every\" counts from the start of the note.");
+    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step on the left, the fill too, and stop where it ends. \"every\" counts from the start of the note.");
     byMidi.onClick = [this]
     {
         const bool b = byMidi.getToggleState();
@@ -2131,6 +2131,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     top (master, "Volume", -40, 12, 0.1, &Project::master);
     swing.slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + " %"; };
     swing.slider.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
+    swing.slider.setTooltip ("For the drums and the fills: every second 16th comes later, at 100 % as in triplets. The parts of a phrase in a fill too; loops on the Drums page keep their own feel.");
     master.slider.textFromValueFunction = [] (double v) { return juce::String (v, 1) + " dB"; };
     follow.setTooltip ("On: the pattern plays whenever the DAW plays. Turn it off when the track has the exported MIDI, or you hear everything twice.");
     follow.onClick = [this] { const bool on = follow.getToggleState(); proc.edit ([on] (Project& q) { q.followHost = on; }); };
@@ -2364,7 +2365,8 @@ void SpliceDrumPadEditor::showTab (int t)
     int n = 0;
     for (auto* b : { &drumsTab, &fillTab, &cymbalsTab, &risersTab }) b->setToggleState (n++ == t, juce::dontSendNotification);
     for (juce::Component* c : { (juce::Component*) &templates, (juce::Component*) &addLane, (juce::Component*) &barsLabel,
-                                (juce::Component*) &patternLabel, (juce::Component*) &swing, (juce::Component*) &follow, (juce::Component*) &midiChip, (juce::Component*) &presetsTab }) c->setVisible (! on);
+                                (juce::Component*) &patternLabel, (juce::Component*) &follow, (juce::Component*) &midiChip, (juce::Component*) &presetsTab }) c->setVisible (! on);
+    swing.setVisible (t < 2);
     for (auto* all : { &patternButtons, &barButtons }) for (auto* b : *all) b->setVisible (! on);
     static const char* names[] = { "WAV", "Fill", "Cymbals", "Risers" }, * subs[] = { "all in one file", "WAV of the fill", "WAV, all in one", "WAV, all in one" };
     wavChip.text = names[t]; wavChip.sub = subs[t];

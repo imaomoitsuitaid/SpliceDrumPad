@@ -335,6 +335,7 @@ public:
     // For REAPER only: the MIDI on the track of the plug-in as single hits, and where single hits go
     juce::TextButton midiToTracks { "MIDI to tracks" };
     juce::ToggleButton byMidi { "Only on MIDI" };               // on every page, for all of them
+    Knob swing;                                                 // of the drums and the fills
     juce::ToggleButton existing { "On existing tracks" };
     void layOutMidi();
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers
@@ -361,7 +362,7 @@ private:
 
     juce::TextButton play { "Play" }, undo { "Undo" }, redo { "Redo" }, randomAll { "Random sounds" }, templates { "Patterns..." }, addLane { "+ Add lane" };
     juce::OwnedArray<juce::TextButton> patternButtons, barButtons;
-    Knob swing, master;
+    Knob master;
     juce::ToggleButton follow { "Play with DAW" };
     juce::Label bpm, status, patternLabel, barsLabel;
     DragChip midiChip, wavChip, stemsChip;

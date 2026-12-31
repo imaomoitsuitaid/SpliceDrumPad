@@ -218,8 +218,12 @@ void collectCuts (const Project& p, int cell, std::vector<Hit>& out)
         const auto& c = l.cuts[(size_t) cell];
         if (c.vel == 0 || l.sound.path.isEmpty()) continue;
         const int n = juce::jmax (1, (int) c.roll);
+        // the same swing as the drums, for parts of a phrase too: every part then begins anew, or they would run on into each other
+        const double swing = cell % 2 == 1 ? p.swing / 3.0 : 0.0;
+        // what comes before a late one ends a few ms early: a hit in the phrase often starts just ahead of its step, and would be heard twice
+        const double less = cell % 2 == 0 && l.sound.loop ? 1.0 - juce::jmin (0.05, (double) p.swing) : 1.0;
         for (int r = 0; r < n; ++r)
-            out.push_back ({ (double) r / n * 0.25, 0.25 / n, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 });
+            out.push_back ({ (swing + (double) r / n * (1.0 - swing)) * 0.25, 0.25 / n * (1.0 - swing) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 || p.swing > 0.0f });
     }
 }
 
@@ -505,6 +509,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         const auto cornerCell = [&] (int c, juce::int64 k)      // -1: not in that bar
         {
             const auto n = period (c);
+            if (follows (c)) k += t.fillShift;
             if (c == 1) return k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
             const auto at = k < (follows (c) ? n : 0) ? -1 : k % n;
             return at >= 0 && at < cornerCells ? (int) at : -1;
@@ -531,7 +536,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                     add (grid);
                 }
             }
-            const int cell = ! t.fill ? -1 : fill.cellAt (k, t.every);
+            const int cell = ! t.fill ? -1 : fill.cellAt (k + t.fillShift, t.every);
             if (t.pattern && t.drums && (cell < quietFrom || ! fill.stopDrums))
             {
                 const auto cycle = (juce::int64) std::floor ((double) k / steps);
@@ -552,6 +557,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             const int slot = cornerSlot (1, i);
             const double seconds = s.audible (slot) ? riseOf (s, slot).seconds : 0.0, perSecond = t.bpm / 60.0;
             if (seconds <= 0.0) continue;
+            // (where the fill is further on, so are they)
+            const double shift = follows (1) ? t.fillShift * 0.25 : 0.0, now = from + shift, until = to + shift;
             for (int c = 0; c < cornerCells; ++c)
             {
                 const int vel = p.corners[1].rows[(size_t) i].steps[(size_t) c];
@@ -559,13 +566,13 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                 auto put = [&] (double when, double end)
                 {
                     if (num < events.size() && end - when > 1.0e-6)
-                        events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - from) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
+                        events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - now) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
                 };
                 const double after = riseEnd (c);               // the bar line, or before it
                 const double every = (double) period (1) * 0.25, takes = juce::jmin (every, seconds * perSecond), first = follows (1) ? every + after : 1.0e-6;
-                double end = (std::floor ((from - after) / every + 1.0e-9) + 1.0) * every + after;
-                if (! (goesOn && riseOn) && end >= first && end - takes < from) put (from, end);
-                for (; end - takes < to - 1.0e-9; end += every) if (end >= first && end - takes >= from - 1.0e-9) put (end - takes, end);
+                double end = (std::floor ((now - after) / every + 1.0e-9) + 1.0) * every + after;
+                if (! (goesOn && riseOn) && end >= first && end - takes < now) put (now, end);
+                for (; end - takes < until - 1.0e-9; end += every) if (end >= first && end - takes >= now - 1.0e-9) put (end - takes, end);
             }
         }
         riseOn = t.corners[1];
@@ -600,7 +607,7 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             if (! m.isNoteOnOrOff()) continue;
             if (m.isNoteOn() && ! t.drums) continue;
             // The fill also takes the place of a pattern that sits in the DAW as MIDI. (Notes may come a hair early: those belong to the bar line.)
-            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0), t.every) >= quietFrom) continue;
+            if (m.isNoteOn() && t.playing && t.fill && fill.stopDrums && fill.cellAt ((juce::int64) std::floor ((start + pos * ppqPerSample + 0.01) * 4.0) + t.fillShift, t.every) >= quietFrom) continue;
             int note = -1, slice = -1;
             if (! soundOfNote (s, m.getChannel(), m.getNoteNumber(), note, slice)) continue;
             if (slice >= 0)
@@ -727,7 +734,7 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, const std::vector
             const double length = x.second - x.first;
             for (int k = 0; k * 0.25 < length - 1.0e-6; ++k)
             {
-                if (fillPlays && fill.cellAt (k) >= quietFrom) continue;
+                if (fillPlays && fill.cellAt (k + fill.every * 16 - fill.length) >= quietFrom) continue;
                 const auto n = hits.size();
                 collectHits (p, k % p.pattern().numSteps(), hits);
                 for (auto i = n; i < hits.size(); ++i) hits[i].ppq += (k - k % p.pattern().numSteps()) * 0.25;

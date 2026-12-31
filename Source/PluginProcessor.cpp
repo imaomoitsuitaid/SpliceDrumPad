@@ -585,7 +585,7 @@ void SpliceDrumPadProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const auto k = (juce::int64) std::floor (t.ppq * 4.0);
     const int steps = s->project.pattern().numSteps();
     shownStep = t.playing && t.pattern ? (int) (((k % steps) + steps) % steps) : -1;
-    shownCell = t.playing && t.fill ? fill.cellAt (k, t.every) : -1;
+    shownCell = t.playing && t.fill ? fill.cellAt (k + t.fillShift, t.every) : -1;
 }
 
 void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, const Snapshot& s, Engine::Transport& t, const juce::MidiBuffer& midi)
@@ -593,13 +593,10 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
     const int n = buffer.getNumSamples();
     const double start = t.ppq, perSample = t.bpm / 60.0 / sr;
     t.pattern = true;
-    double lead = 0.0;
-    if (! s.project.plays (0) && s.project.plays (1))            // a fill without drums does not wait for the end of its bars
-    {
-        const auto& f = s.project.fill();
-        t.every = (f.length + 15) / 16;
-        lead = t.every * 4.0 - f.length * 0.25;
-    }
+    // The fill begins with the note, at its first cell. With drums it comes again every few bars, without them it goes round
+    const auto& fill = s.project.fill();
+    if (! s.project.plays (0) && s.project.plays (1)) t.every = (fill.length + 15) / 16;
+    t.fillShift = (t.every > 0 ? t.every : fill.every) * 16 - fill.length;
     NoteList known;
     { const juce::SpinLock::ScopedTryLockType sl (commandLock); if (sl.isLocked()) known = dawNotes; }
     // the note that sounds at this place, if it began earlier
@@ -622,7 +619,7 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
             {
                 juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), at, end - at);
                 t.playing = gate.open;
-                t.ppq = juce::jmax (0.0, start + at * perSample - gate.anchor) + lead;
+                t.ppq = juce::jmax (0.0, start + at * perSample - gate.anchor);
                 t.lastHit = end - at - 1 - (stops || ends ? juce::roundToInt (0.001 * sr) : 0);
                 engine.process (part, end - at, s, t, nullptr);
                 at = end;

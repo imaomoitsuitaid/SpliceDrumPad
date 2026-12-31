@@ -60,6 +60,7 @@ public:
     struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; bool pattern = true, fill = false;
                        bool drums = true;                       // false: neither the pattern nor MIDI sounds, only the fill
                        int every = 0;                           // bars from fill to fill, 0 = as set in the fill
+                       int fillShift = 0;                       // 16ths: this much further on for the fill and what goes by it
                        std::array<bool, numCorners> corners {}; // cymbals, risers
                        int cornerEvery = 0;                     // bars, 0 = as set there
                        int lastHit = 1 << 30; };                // sample after which nothing begins, because it all ends right then

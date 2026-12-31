@@ -218,21 +218,13 @@ void collectCuts (const Project& p, int cell, std::vector<Hit>& out)
         const auto& c = l.cuts[(size_t) cell];
         if (c.vel == 0 || l.sound.path.isEmpty() || cell % f.grid != 0) continue;
         const int n = juce::jmax (1, (int) c.roll);
-        if (f.grid == 2)
-        {
-            // An 8th is never late itself, but the 16ths of repeats inside it are
-            const double s = n % 2 == 0 ? p.swing / 3.0 : 0.0, less = s > 0.0 && l.sound.loop ? 1.0 - juce::jmin (0.05, (double) p.swing) : 1.0;
-            const auto when = [&] (int r) { const double x = 0.5 * r / n; return x < 0.25 ? x : 0.25 + s * 0.25 + (x - 0.25) * (1.0 - s); };
-            for (int r = 0; r < n; ++r)
-                out.push_back ({ when (r), juce::jmin (0.5 / n, when (r + 1) - when (r)) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 });
-            continue;
-        }
         // the same swing as the drums, for parts of a phrase too: every part then begins anew, or they would run on into each other
-        const double swing = cell % 2 == 1 ? p.swing / 3.0 : 0.0;
+        // With steps of an 8th it is every second 8th that comes late
+        const double step = f.grid * 0.25, swing = cell / f.grid % 2 == 1 ? p.swing / 3.0 : 0.0;
         // what comes before a late one ends a few ms early: a hit in the phrase often starts just ahead of its step, and would be heard twice
-        const double less = cell % 2 == 0 && l.sound.loop ? 1.0 - juce::jmin (0.05, (double) p.swing) : 1.0;
+        const double less = cell / f.grid % 2 == 0 && l.sound.loop ? 1.0 - juce::jmin (0.05 / f.grid, (double) p.swing) : 1.0;
         for (int r = 0; r < n; ++r)
-            out.push_back ({ (swing + (double) r / n * (1.0 - swing)) * 0.25, 0.25 / n * (1.0 - swing) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 || p.swing > 0.0f });
+            out.push_back ({ (swing + (double) r / n * (1.0 - swing)) * step, step / n * (1.0 - swing) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 || p.swing > 0.0f });
     }
 }
 

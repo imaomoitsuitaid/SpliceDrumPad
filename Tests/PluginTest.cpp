@@ -452,7 +452,10 @@ int main (int argc, char** argv)
                 g.edit ([] (Project& q) { q.fill().layers[0].cuts = plainCuts (true, 16, 16, 2); });
                 at (run (notes ({ { 0, 16, 60 } }), 20), bar, "8ths: a whole phrase as recorded");
                 g.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c = {}; c[18] = { 100, 1, 14, false }; c[20] = { 100, 2, 0, false }; q.swing = 1.0f; });
-                at (run (notes ({ { 0, 16, 60 } }), 20), { 2, 4, 5 + 1.0 / 3 }, "8ths: swing only moves the 16ths of repeats");
+                at (run (notes ({ { 0, 16, 60 } }), 20), { 2 + 2.0 / 3, 4, 5 }, "8ths: swing moves every second 8th");
+                g.edit ([] (Project& q) { q.fill().layers[0].cuts = plainCuts (true, 16, 16, 2); q.fill().layers[0].cuts[26] = {}; });      // (that one ends too close to the next for this test)
+                at (run (notes ({ { 0, 16, 60 } }), 20), { 0, 2 + 2.0 / 3, 5, 8, 12, 14 + 2.0 / 3 }, "8ths: swing in a whole phrase");
+                g.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c = {}; c[18] = { 100, 1, 14, false }; c[20] = { 100, 2, 0, false }; });
                 g.edit ([] (Project& q) { q.swing = 0.0f; });
                 { const auto items = g.exportItems (1); check (items.size() == 1 && items[0].items.size() == 3 && std::abs (items[0].items[0].seconds - 30.0 / bpm) < 1.0e-6, "8ths: items of an 8th"); }
                 for (auto how : { SpliceDrumPadProcessor::Chop::random, SpliceDrumPadProcessor::Chop::stutter, SpliceDrumPadProcessor::Chop::plain })

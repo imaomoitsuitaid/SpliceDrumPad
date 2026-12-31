@@ -2151,7 +2151,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
     top (master, "Volume", -40, 12, 0.1, &Project::master);
     swing.slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + " %"; };
     swing.slider.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
-    swing.slider.setTooltip ("For the drums and the fills: every second 16th comes later, at 100 % as in triplets. The parts of a phrase in a fill too; loops on the Drums page keep their own feel.");
+    swing.slider.setTooltip ("For the drums and the fills: every second 16th comes later, at 100 % as in triplets. In a fill with steps of 1/8: every second 8th. The parts of a phrase in a fill too; loops on the Drums page keep their own feel.");
     master.slider.textFromValueFunction = [] (double v) { return juce::String (v, 1) + " dB"; };
     follow.setTooltip ("On: the pattern plays whenever the DAW plays. Turn it off when the track has the exported MIDI, or you hear everything twice.");
     follow.onClick = [this] { const bool on = follow.getToggleState(); proc.edit ([on] (Project& q) { q.followHost = on; }); };

@@ -66,6 +66,7 @@ struct Layer
     Lane sound;
     std::array<Cut, fillCells> cuts {};                         // the last one ends at the bar line, so a new length keeps the rest in place
     std::vector<Cut> unshuffled;                                // all cells as they were before the first shuffle; empty = not shuffled
+    std::vector<Cut> fine, coarse;                              // 16ths before they became 8ths, and those: switched back, nothing is lost. Not saved
     Layer() { sound.kind = Kind::fill; }
 };
 
@@ -74,6 +75,7 @@ struct Fill
 {
     bool stopDrums = true;                                      // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
+    int grid = 1;                                               // 16ths in a cell of the screen. 2 = 8ths: only every second of the cuts is in use, and lasts twice as long
     std::array<Layer, maxLayers> layers;
     int shown = 1;                                              // rows on the screen, at least; one with a sound always shows
     int numLayers() const
@@ -164,7 +166,10 @@ inline int cornerOf (int slot) { return (slot - firstCorner) / maxRows; }      /
 inline int rowOf (int slot) { return (slot - firstCorner) % maxRows; }
 inline int cornerSlot (int corner, int row) { return firstCorner + corner * maxRows + row; }
 // A loop as it was recorded, its end on the bar line; a one-shot once, at the start of the fill
-std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length);
+std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length, int grid = 1);
+// Cells of 16ths into 8ths and back, so that it sounds the same wherever that is possible
+void changeGrid (Layer&, int from, int to);
+void changeGrid (Fill&, int to);
 // Ready-made ways to cut the part of a layer that plays. level = how loud each 16th of its loop is: nearly silent ones are not picked.
 void chopRandom (Fill&, int layer, const std::vector<float>& level, juce::Random&);  // parts swapped, repeated, turned round
 bool resetCuts (Fill&, int layer, int loopSteps);                                       // the order before shuffling; if not shuffled, a phrase as recorded. false: nothing to put back

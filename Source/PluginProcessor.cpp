@@ -109,8 +109,8 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
     const int length = proj.fill().length;
     const bool first = proj.fill().empty();
     // cuts made by hand stay when another sound is tried out
-    const bool plain = before.sound.path.isEmpty() || before.sound.loop != cutByTempo (s) || before.cuts == plainCuts (before.sound.loop, phraseSteps (slot), length);
-    const auto old = plainCuts (before.sound.loop, phraseSteps (slot), length);
+    const bool plain = before.sound.path.isEmpty() || before.sound.loop != cutByTempo (s) || before.cuts == plainCuts (before.sound.loop, phraseSteps (slot), length, proj.fill().grid);
+    const auto old = plainCuts (before.sound.loop, phraseSteps (slot), length, proj.fill().grid);
     const bool plainOrder = std::equal (before.unshuffled.begin(), before.unshuffled.end(), old.begin(), old.end());
     if (ownUndoStep) endGroup();
     edit ([&] (Project& p)
@@ -126,7 +126,7 @@ void SpliceDrumPadProcessor::setLaneSample (int slot, const SampleInfo& s, bool 
         auto& f = p.fill();
         const int steps = phraseSteps (slot);
         if (first && p.at (slot).loop) { f.length = 4; while (f.length < juce::jmin (steps, fillCells, f.every * 16)) f.length *= 2; }
-        const auto uncut = plainCuts (p.at (slot).loop, steps, f.length);
+        const auto uncut = plainCuts (p.at (slot).loop, steps, f.length, f.grid);
         if (plain) { f.layers[i].cuts = uncut; f.layers[i].unshuffled.clear(); }
         else if (plainOrder) f.layers[i].unshuffled.assign (uncut.begin(), uncut.end());
     }, "layer");
@@ -138,7 +138,7 @@ void SpliceDrumPadProcessor::setLoop (int slot, bool on)
     if (isCorner (slot)) return;
     endGroup();
     edit ([&] (Project& p) { p.at (slot).loop = on; }, "loop");
-    if (isLayer (slot)) edit ([&] (Project& p) { auto& l = p.fill().layers[(size_t) (slot - firstLayer)]; l.cuts = plainCuts (on, phraseSteps (slot), p.fill().length); l.unshuffled.clear(); }, "loop");
+    if (isLayer (slot)) edit ([&] (Project& p) { auto& l = p.fill().layers[(size_t) (slot - firstLayer)]; l.cuts = plainCuts (on, phraseSteps (slot), p.fill().length, p.fill().grid); l.unshuffled.clear(); }, "loop");
     endGroup();
 }
 
@@ -152,7 +152,7 @@ void SpliceDrumPadProcessor::chop (int layer, Chop how)
         const int steps = phraseSteps (firstLayer + layer);
         if (how == Chop::random)       chopRandom (f, layer, level, random);
         else if (how == Chop::stutter) chopStutter (f, layer, level);
-        else f.layers[(size_t) layer].cuts = plainCuts (f.layers[(size_t) layer].sound.loop, steps, f.length);
+        else f.layers[(size_t) layer].cuts = plainCuts (f.layers[(size_t) layer].sound.loop, steps, f.length, f.grid);
     });
 }
 
@@ -181,8 +181,9 @@ int SpliceDrumPadProcessor::copyLayerTo (int layer, int otherFill)
     {
         const auto& from = p.fill();
         auto& f = p.fills[(size_t) otherFill];
-        if (f.empty()) { f.length = from.length; f.every = juce::jmax (f.every, (f.length + 15) / 16); }
+        if (f.empty()) { f.length = from.length; f.grid = from.grid; f.every = juce::jmax (f.every, (f.length + 15) / 16); }
         f.layers[(size_t) at] = from.layers[(size_t) layer];
+        changeGrid (f.layers[(size_t) at], from.grid, f.grid);
     });
     return at;
 }

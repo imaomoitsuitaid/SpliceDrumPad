@@ -422,6 +422,54 @@ int main (int argc, char** argv)
                 at (run (notes ({ { 0, 16, 60 } }), 20), { 0, 2, 5 + 0.1 / 3, 8, 11 + 0.1 / 3, 12, 14 }, "a little of it");
                 g.edit ([] (Project& q) { q.swing = 0.0f; });
             }
+            {
+                // ---- steps of an 8th ----
+                const auto keep = g.project();
+                const auto cuts = [&] { return g.project().fill().layers[0].cuts; };
+                const auto listen = [&] { juce::AudioBuffer<float> b; renderFill (*g.getSnapshot(), bpm, sr, -1, b); return b; };
+                const auto same = [&] (const juce::AudioBuffer<float>& x, const juce::AudioBuffer<float>& y) { float d = 0; for (int i = 0; i + 480 <= x.getNumSamples(); i += 480) d = juce::jmax (d, std::abs (x.getRMSLevel (0, i, 480) - y.getRMSLevel (0, i, 480))); return d; };
+                const auto grid = [&] (int n) { g.edit ([n] (Project& q) { changeGrid (q.fill(), n); }); };
+                g.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c[21] = c[20]; c[24].back = c[25].back = true; std::swap (c[24].part, c[25].part); c[27] = c[26]; c[26].roll = c[27].roll = 2; c[28].vel = c[29].vel = 60; c[30] = c[31] = {}; });
+                const auto was = cuts();
+                const auto s16 = listen();
+                grid (2);
+                const auto s8 = listen();
+                bool odd = false; for (size_t i = 1; i < 32; i += 2) odd = odd || cuts()[i].vel > 0;
+                check (! odd && cuts()[20].roll == 2 && cuts()[26].roll == 4 && cuts()[24].back && cuts()[24].part == 8, "8ths: half the steps");
+                check (s16.getMagnitude (0, s16.getNumSamples()) > 0.1f && same (s16, s8) < 0.02f, "8ths: the same sound where it was one of 8ths: " + juce::String (same (s16, s8), 4));
+                const auto saved = Project::fromTree (g.project().toTree()).fill();
+                check (saved.grid == 2 && saved.layers[0].cuts == cuts() && g.project().fills[1].grid == 1, "8ths: saved, for this fill only");
+                g.edit ([] (Project& q) { q.fill().layers[0].fine.clear(); });
+                grid (1);
+                check (cuts() == was && same (s16, listen()) < 0.02f, "and back");
+                g.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c = {}; c[17] = { 100, 1, 1, false }; c[20] = { 100, 1, 4, false }; c[21] = { 90, 1, 9, false }; });
+                const auto fine = cuts();
+                grid (2); check (cuts()[16].part == 1 && cuts()[20].part == 4 && cuts()[21].vel == 0, "8ths: what does not fit goes to the nearest");
+                grid (1); check (cuts() == fine, "and comes back if nothing was changed");
+                grid (2); g.edit ([] (Project& q) { q.fill().layers[0].cuts[24] = { 100, 1, 8, false }; });
+                grid (1); check (cuts()[25].part == 9 && cuts()[21].part == 5, "after a change the 8ths are split");
+                grid (2);
+                g.edit ([] (Project& q) { q.fill().layers[0].cuts = plainCuts (true, 16, 16, 2); });
+                at (run (notes ({ { 0, 16, 60 } }), 20), bar, "8ths: a whole phrase as recorded");
+                g.edit ([] (Project& q) { auto& c = q.fill().layers[0].cuts; c = {}; c[18] = { 100, 1, 14, false }; c[20] = { 100, 2, 0, false }; q.swing = 1.0f; });
+                at (run (notes ({ { 0, 16, 60 } }), 20), { 2, 4, 5 + 1.0 / 3 }, "8ths: swing only moves the 16ths of repeats");
+                g.edit ([] (Project& q) { q.swing = 0.0f; });
+                { const auto items = g.exportItems (1); check (items.size() == 1 && items[0].items.size() == 3 && std::abs (items[0].items[0].seconds - 30.0 / bpm) < 1.0e-6, "8ths: items of an 8th"); }
+                for (auto how : { SpliceDrumPadProcessor::Chop::random, SpliceDrumPadProcessor::Chop::stutter, SpliceDrumPadProcessor::Chop::plain })
+                {
+                    bool good = true;
+                    for (int i = 0; i < 20; ++i)
+                    {
+                        g.chop (0, how);
+                        const auto before = cuts();
+                        if (g.shuffle (0)) good = good && cuts() != before && g.resetOrder (0) && cuts() == before;
+                        int n = 0; for (size_t c = 0; c < 32; ++c) { good = good && (c % 2 == 0 || cuts()[c].vel == 0); n += cuts()[c].vel > 0; }
+                        good = good && n > 0;
+                    }
+                    check (good, "8ths: cuts, shuffle and reset stay on them");
+                }
+                g.edit ([&] (Project& q) { q = keep; });
+            }
             check (run (notes ({}), 64).getMagnitude (0, (int) (64 * st)) == 0.0f, "MIDI only: no notes, no fill");
             at (run (notes ({ { 16, 32, 60 } }), 48), in (16, 32, 0), "MIDI only: the fill sounds where the note is, with a note of a drum too");
             {
@@ -1346,6 +1394,22 @@ int main (int argc, char** argv)
                 press (1, V::reset);
                 check (layerNow (1).cuts == plainCuts (false, 1, 4), "reset after a shorter length is not silent");
                 p.edit ([] (Project& q) { q.fill().length = 16; for (auto& x : q.fill().layers[1].cuts) x = { 100, 1, 0, false }; });
+            }
+            {
+                // ---- steps of an 8th, by mouse ----
+                const auto keep = p.project();
+                p.edit ([] (Project& q) { auto& fl = q.fill(); fl.length = 16; fl.layers[0].cuts = plainCuts (true, 16, 16); fl.layers[1].cuts = {}; });
+                const float w = e->fill.cell (0, 16).getWidth();
+                e->fill.grids[1]->onClick(); pump (50);
+                const auto now = [&] (int l, int c) { return p.project().fill().layers[(size_t) l].cuts[(size_t) c]; };
+                check (p.project().fill().grid == 2 && e->fill.grids[1]->getToggleState() && std::abs (e->fill.cell (0, 16).getWidth() - 2 * w) < 0.01f && e->fill.find (e->fill.cell (0, 30).getCentre().toInt()).cell == 30 && e->fill.find (e->fill.cell (0, 18).getBottomRight().toInt() - juce::Point<int> (3, 3)).cell == 18, "1/8: eight wide steps");
+                click (e->fill, e->fill.cell (1, 22).getCentre());
+                check (now (1, 22).vel > 0 && now (1, 23).vel == 0 && now (1, 21).vel == 0, "a click fills one");
+                shoot (juce::String (argv[2]).replace (".png", "-eighths.png"));
+                e->fill.grids[0]->onClick(); pump (50);
+                check (p.project().fill().grid == 1 && now (0, 17).vel > 0 && now (1, 22).vel > 0, "1/16 again");
+                p.undo(); check (p.project().fill().grid == 2, "one undo step");
+                p.edit ([&] (Project& q) { q = keep; });
             }
             {
                 const auto keep = p.project();

@@ -789,7 +789,7 @@ static void paintAddRow (juce::Graphics&, juce::Rectangle<int>, juce::Rectangle<
 SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
 {
     for (juce::Component* c : { (juce::Component*) &stopDrums, (juce::Component*) &plain, (juce::Component*) &random, (juce::Component*) &stutter, (juce::Component*) &copyRow, (juce::Component*) &removeRow,
-                                (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel }) addAndMakeVisible (c);
+                                (juce::Component*) &everyLabel, (juce::Component*) &barsLabel, (juce::Component*) &lengthLabel, (juce::Component*) &gridLabel }) addAndMakeVisible (c);
     for (int i = 0; i < numFills; ++i)
     {
         auto* b = fills.add (new juce::TextButton ("Fill " + juce::String (i + 1)));
@@ -823,19 +823,33 @@ SpliceDrumPadEditor::FillView::FillView (SpliceDrumPadEditor& e) : ed (e)
                 const int old = f.length;
                 f.length = juce::jmin (n, f.every * 16);
                 // an uncut one-shot stays at the start of the fill
-                for (auto& l : f.layers) if (! l.sound.loop && l.cuts == plainCuts (false, 16, old)) l.cuts = plainCuts (false, 16, f.length);
+                for (auto& l : f.layers) if (! l.sound.loop && l.cuts == plainCuts (false, 16, old, f.grid)) l.cuts = plainCuts (false, 16, f.length, f.grid);
             });
             clearPicked();
             if (current < ed.proc.project().fill().firstCell()) { current = -1; ed.detail.repaint(); }
             if (n > ed.proc.project().fill().length) ed.message ("2 bars need \"every 2\" or more");
         };
     }
+    for (int n : { 1, 2 })
+    {
+        auto* b = grids.add (new juce::TextButton (n == 1 ? "1/16" : "1/8"));
+        addAndMakeVisible (b);
+        b->setTooltip (n == 1 ? "Every step is a 16th" : "Every step is an 8th: half as many, twice as long.  Back to 1/16: as it was, if you changed nothing");
+        b->onClick = [this, n]
+        {
+            if (ed.proc.project().fill().grid == n) return;
+            current = -1; clearPicked();
+            ed.proc.edit ([n] (Project& p) { changeGrid (p.fill(), n); });
+            ed.detail.repaint();
+        };
+    }
+    gridLabel.setText ("Step", juce::dontSendNotification);
     stopDrums.setTooltip ("On: the drums stop where the first layer starts to play.  Off: the pattern goes on underneath");
     stopDrums.onClick = [this] { const bool b = stopDrums.getToggleState(); ed.proc.edit ([b] (Project& p) { p.fill().stopDrums = b; }); };
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
     lengthLabel.setText ("Length", juce::dontSendNotification);
-    for (auto* l : { &everyLabel, &barsLabel, &lengthLabel }) l->setFont (font (12.5f));
+    for (auto* l : { &everyLabel, &barsLabel, &lengthLabel, &gridLabel }) l->setFont (font (12.5f));
     plain.setTooltip ("The selected layer as it was recorded");
     random.setTooltip ("Cuts the selected layer up and puts the parts in a new order. Every click is different.");
     stutter.setTooltip ("Repeats that get faster towards the bar line");
@@ -866,6 +880,7 @@ void SpliceDrumPadEditor::FillView::refresh()
     }
     for (int i = 0; i < every.size(); ++i) every[i]->setToggleState (f.every == 1 << i, juce::dontSendNotification);
     for (int i = 0; i < lengths.size(); ++i) lengths[i]->setToggleState (f.length == 4 << i, juce::dontSendNotification);
+    for (int i = 0; i < grids.size(); ++i) grids[i]->setToggleState (f.grid == i + 1, juce::dontSendNotification);
     stopDrums.setToggleState (f.stopDrums, juce::dontSendNotification);
     copyRow.setEnabled (rows() < maxLayers);
     removeRow.setEnabled (rows() > 1 || ! f.empty());
@@ -897,6 +912,9 @@ void SpliceDrumPadEditor::FillView::resized()
     everyLabel.setBounds (a.removeFromLeft (44));
     for (auto* b : every) { b->setBounds (a.removeFromLeft (28)); a.removeFromLeft (3); }
     barsLabel.setBounds (a.removeFromLeft (44));
+    a.removeFromLeft (8);
+    gridLabel.setBounds (a.removeFromLeft (38));
+    for (auto* b : grids) { b->setBounds (a.removeFromLeft (44)); a.removeFromLeft (3); }
     r.removeFromTop (5);
     a = r.removeFromTop (26);
     lengthLabel.setBounds (a.removeFromLeft (50));
@@ -929,7 +947,7 @@ juce::Rectangle<float> SpliceDrumPadEditor::FillView::cell (int l, int c) const
 {
     const auto& f = ed.proc.project().fill();
     const float w = (float) (getWidth() - headWidth - 14) / (float) f.length;
-    return { (float) headWidth + (float) (c - f.firstCell()) * w, (float) row (l).getY() + 2.0f, w, (float) row (l).getHeight() - 4.0f };
+    return { (float) headWidth + (float) (c - f.firstCell()) * w, (float) row (l).getY() + 2.0f, w * (float) f.grid, (float) row (l).getHeight() - 4.0f };
 }
 
 SpliceDrumPadEditor::FillView::Spot SpliceDrumPadEditor::FillView::find (juce::Point<int> p) const
@@ -941,7 +959,7 @@ SpliceDrumPadEditor::FillView::Spot SpliceDrumPadEditor::FillView::find (juce::P
         {
             for (auto z : { star, dice, shuffle, reset, mute, solo }) if (icon (i, z).expanded (1, 4).contains (p)) return { i, z, -1 };
             if (p.x < headWidth) return { i, name, -1 };
-            return { i, cells, juce::jlimit (f.firstCell(), fillCells - 1, f.firstCell() + (int) (((float) p.x - cell (i, f.firstCell()).getX()) / cell (i, 0).getWidth())) };
+            return { i, cells, juce::jlimit (f.firstCell(), fillCells - f.grid, f.firstCell() + (int) (((float) p.x - cell (i, f.firstCell()).getX()) / cell (i, 0).getWidth()) * f.grid) };
         }
     return {};
 }
@@ -966,7 +984,7 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
     g.setFont (font (11.0f));
     if (note.getWidth() > 130 && ! ed.proc.project().sounds[1]) g.drawFittedText ("Silent: the speaker beside \"Fill\" is off", note, juce::Justification::centredRight, 2);
     const auto snap = ed.proc.getSnapshot();
-    const int playing = ed.proc.playingCell(), first = f.firstCell();
+    const int grid = f.grid, playing = ed.proc.playingCell() < 0 ? -1 : ed.proc.playingCell() / grid * grid, first = f.firstCell();
     g.setFont (font (11.0f));
     for (int c = first; c < fillCells; c += 4)
     {
@@ -1013,8 +1031,8 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
             else { g.setFont (font (12.0f, true)); g.drawText (z == mute ? "M" : "S", b, juce::Justification::centred); }
         }
         const auto& pk = peaks[(size_t) i];
-        const int steps = pk.of != nullptr ? pk.of->steps : 16, shift = juce::roundToInt (s.start * steps);
-        for (int c = first; c < fillCells; ++c)
+        const int steps = pk.of != nullptr ? pk.of->steps : 16, shift = juce::roundToInt (s.start * steps), bars = peaksPerStep * grid;
+        for (int c = first; c < fillCells; c += grid)
         {
             const auto& x = l.cuts[(size_t) c];
             const auto b = cell (i, c).reduced (juce::jmin (1.5f, cell (i, c).getWidth() * 0.06f), 1.0f);
@@ -1028,10 +1046,10 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (b, 3.0f);
                 if (s.loop && ! pk.values.empty())
                 {
-                    const float w = b.getWidth() / (float) peaksPerStep;
-                    for (int k = 0; k < peaksPerStep; ++k)
+                    const float w = b.getWidth() / (float) bars;
+                    for (int k = 0; k < bars; ++k)
                     {
-                        const int from = ((x.part + shift) % steps) * peaksPerStep + (x.back ? peaksPerStep - 1 - k : k);
+                        const int from = (((x.part + shift) % steps) * peaksPerStep + (x.back ? bars - 1 - k : k)) % (steps * peaksPerStep);
                         const float h = juce::jmax (0.03f, pk.values[(size_t) from]) * b.getHeight() * 0.92f;
                         g.setColour (lit.withMultipliedBrightness (0.6f + 0.4f * v));
                         g.fillRect (b.getX() + (float) k * w, b.getCentreY() - h * 0.5f, w + 0.3f, h);
@@ -1066,7 +1084,7 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
     }
     if (hasAddRow()) paintAddRow (g, row (rows()), icon (rows(), addDice), dropLayer == rows());
     // the bar line everything leads to
-    const float x = cell (0, fillCells - 1).getRight() + 3.0f;
+    const float x = cell (0, fillCells - grid).getRight() + 3.0f;
     g.setColour (C::warm);
     g.fillRect (x, (float) headerHeight + 4.0f, 2.5f, (float) (row (rows() - 1).getBottom() - headerHeight) - 4.0f);
     if (f.length > 16) { g.setColour (C::dim.withAlpha (0.5f)); g.drawVerticalLine ((int) cell (0, 16).getX(), (float) headerHeight + 4.0f, (float) row (rows() - 1).getBottom()); }
@@ -1187,9 +1205,9 @@ void SpliceDrumPadEditor::FillView::mouseDrag (const juce::MouseEvent& e)
     ed.proc.edit ([&] (Project& p)
     {
         auto& l = p.fill().layers[(size_t) paintLayer];
-        const auto plainOnes = plainCuts (true, steps, p.fill().length);
+        const auto plainOnes = plainCuts (true, steps, p.fill().length, p.fill().grid);
         for (int c = a; c <= juce::jmin (b, fillCells - 1); ++c)
-            if (l.cuts[(size_t) c].vel == 0 && (c != b || b == spot.cell)) l.cuts[(size_t) c] = { 100, 1, plainOnes[(size_t) c].vel > 0 ? plainOnes[(size_t) c].part : (juce::int16) (c % steps), false };
+            if (c % p.fill().grid == 0 && l.cuts[(size_t) c].vel == 0 && (c != b || b == spot.cell)) l.cuts[(size_t) c] = { 100, 1, plainOnes[(size_t) c].vel > 0 ? plainOnes[(size_t) c].part : (juce::int16) (c % steps), false };
     }, "cut");
 }
 
@@ -1262,7 +1280,7 @@ void SpliceDrumPadEditor::FillView::moveCuts (const juce::MouseEvent& e)
     for (int l = 0; l < maxLayers; ++l) for (int c = first; c < fillCells; ++c) if (has (moving, l, c)) { lowest = juce::jmin (lowest, c); highest = juce::jmax (highest, c); }
     if (highest < 0) return;
     const int to = find ({ juce::jmax (e.x, headWidth), row (moveLayer).getCentreY() }).cell;
-    const int by = juce::jlimit (first - lowest, fillCells - 1 - highest, to - moveFrom);       // all of them stay in the fill
+    const int by = juce::jlimit (first - lowest, fillCells - ed.proc.project().fill().grid - highest, to - moveFrom);       // all of them stay in the fill
     const bool copy = e.mods.isAltDown();
     if (by == movedBy && (by == 0 || copy == moveCopy)) return;
     movedBy = by; moveCopy = copy; hasMoved = true;
@@ -1408,10 +1426,10 @@ void SpliceDrumPadEditor::FillView::cutMenu (int l, int c)
                 auto& cuts = p.fill().layers[(size_t) k].cuts;
                 auto& s = cuts[(size_t) n];
                 if (r == 22) { s = {}; continue; }
-                if (s.vel == 0) { s = plainCuts (p.fill().layers[(size_t) k].sound.loop, steps[(size_t) k], p.fill().length)[(size_t) n]; s.vel = 100; }
+                if (s.vel == 0) { s = plainCuts (p.fill().layers[(size_t) k].sound.loop, steps[(size_t) k], p.fill().length, p.fill().grid)[(size_t) n]; s.vel = 100; }
                 if (r > 1000) s.vel = (juce::uint8) (r - 1000);
                 else if (r == 20) s.back = back;
-                else if (r == 21) { if (n > p.fill().firstCell()) s.part = cuts[(size_t) n - 1].part; }
+                else if (r == 21) { if (n > p.fill().firstCell()) s.part = cuts[(size_t) (n - p.fill().grid)].part; }
                 else s.roll = (juce::uint8) r;
             }
         });
@@ -1947,10 +1965,12 @@ void SpliceDrumPadEditor::Detail::paint (juce::Graphics& g)
     auto q = ed.proc.project();
     if (auto* c = ed.fill.selectedCut (q); c != nullptr && c->vel > 0)
     {
+        const int at = (c->part + juce::roundToInt (l.start * steps)) % steps, wide = juce::jmin (q.fill().grid == 2 && c->roll == 1 ? 2 : 1, steps - at);
+        const auto r = part (at).withWidth (part (at).getWidth() * (float) wide);
         g.setColour (C::warm.withAlpha (0.3f));
-        g.fillRect (part ((c->part + juce::roundToInt (l.start * steps)) % steps));
+        g.fillRect (r);
         g.setColour (C::warm);
-        g.drawRect (part ((c->part + juce::roundToInt (l.start * steps)) % steps), 1.5f);
+        g.drawRect (r, 1.5f);
     }
 }
 

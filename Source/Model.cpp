@@ -49,8 +49,67 @@ static Lane soundFromTree (const juce::ValueTree& c)
     return l;
 }
 
-std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length)
+static std::array<Cut, fillCells> toEighths (const std::array<Cut, fillCells>& in)
 {
+    std::array<Cut, fillCells> out {};
+    for (size_t c = 0; c < in.size(); c += 2)
+    {
+        const auto a = in[c], b = in[c + 1];
+        auto& x = out[c];
+        x = a.vel > 0 ? a : b;
+        if (x.vel == 0) x = {};
+        if (a.vel == 0 || b.vel == 0) continue;
+        if (a.part == b.part && a.back == b.back) x.roll = (juce::uint8) juce::jmin (8, a.roll + b.roll);       // the same twice
+        else if (a.back && b.back && a.part == b.part + 1) x.part = b.part;                                      // one 8th backwards
+    }
+    return out;
+}
+
+static std::array<Cut, fillCells> toSixteenths (const std::array<Cut, fillCells>& in, bool loop)
+{
+    std::array<Cut, fillCells> out {};
+    for (size_t c = 0; c < in.size(); c += 2)
+    {
+        auto a = in[c], b = a;
+        if (a.vel == 0) continue;
+        if (a.roll > 1) { b.roll = (juce::uint8) (a.roll / 2); a.roll = (juce::uint8) (a.roll - b.roll); }
+        else if (! loop) b = {};
+        else ++(a.back ? a : b).part;
+        out[c] = a; out[c + 1] = b;
+    }
+    return out;
+}
+
+void changeGrid (Layer& l, int from, int to)
+{
+    if (from == to) return;
+    const auto convert = [&] (const std::array<Cut, fillCells>& x) { return to == 2 ? toEighths (x) : toSixteenths (x, l.sound.loop); };
+    const auto before = l.cuts;
+    l.cuts = convert (before);
+    if (to == 2) { l.fine.assign (before.begin(), before.end()); l.coarse.assign (l.cuts.begin(), l.cuts.end()); }
+    else
+    {
+        if (l.fine.size() == before.size() && std::equal (before.begin(), before.end(), l.coarse.begin())) std::copy (l.fine.begin(), l.fine.end(), l.cuts.begin());
+        l.fine.clear(); l.coarse.clear();
+    }
+    if (l.unshuffled.size() == before.size())
+    {
+        auto u = before;
+        std::copy (l.unshuffled.begin(), l.unshuffled.end(), u.begin());
+        u = convert (u);
+        l.unshuffled.assign (u.begin(), u.end());
+    }
+}
+
+void changeGrid (Fill& f, int to)
+{
+    for (auto& l : f.layers) changeGrid (l, f.grid, to);
+    f.grid = to;
+}
+
+std::array<Cut, fillCells> plainCuts (bool loop, int loopSteps, int length, int grid)
+{
+    if (grid == 2) return toEighths (plainCuts (loop, loopSteps, length));
     std::array<Cut, fillCells> out {};
     if (! loop) { out[(size_t) (fillCells - length)] = { 100, 1, 0, false }; return out; }
     for (int i = 0; i < fillCells; ++i)
@@ -71,7 +130,7 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
     const auto plain = plainCuts (true, loopSteps, f.length);
     const int first = f.firstCell();
     const auto silent = [&] { for (int c = first; c < fillCells; ++c) if (l.cuts[(size_t) c].vel > 0) return false; return true; };
-    for (int tries = 0; tries < 50 && (l.cuts == before || silent()); ++tries)       // every press gives something new that can be heard
+    const auto roll = [&]
     {
         if (! l.sound.loop)                                     // hits, denser towards the end
         {
@@ -81,8 +140,9 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
                 const bool strong = c % 4 == 0;
                 l.cuts[(size_t) c] = r.nextFloat() < (strong ? 0.75f : 0.2f + 0.45f * along)
                                        ? Cut { (juce::uint8) (strong ? 110 : 60 + r.nextInt (45)), (juce::uint8) (r.nextFloat() < 0.25f * along ? 2 : 1), 0, false } : Cut {};
+                if (c % f.grid != 0) l.cuts[(size_t) c] = {};
             }
-            continue;
+            return;
         }
         // Eighths change places, so it stays a rhythm. On the beat there is always a part from a beat.
         const int from = juce::jmax (0, loopSteps - f.length) & ~3, parts = juce::jmax (1, (loopSteps - from) / 4);
@@ -100,14 +160,16 @@ void chopRandom (Fill& f, int layer, const std::vector<float>& level, juce::Rand
             l.cuts[(size_t) c] = a;
             l.cuts[(size_t) c + 1] = b;
         }
-    }
+        if (f.grid == 2) l.cuts = toEighths (l.cuts);
+    };
+    for (int tries = 0; tries < 50 && (l.cuts == before || silent()); ++tries) roll();        // every press gives something new that can be heard
 }
 
 bool resetCuts (Fill& f, int layer, int loopSteps)
 {
     auto& l = f.layers[(size_t) layer];
     const auto before = l.cuts;
-    const auto plain = plainCuts (l.sound.loop, loopSteps, f.length);
+    const auto plain = plainCuts (l.sound.loop, loopSteps, f.length, f.grid);
     if (l.unshuffled.size() == l.cuts.size())
     {
         std::copy (l.unshuffled.begin(), l.unshuffled.end(), l.cuts.begin());
@@ -128,7 +190,7 @@ bool shuffleCuts (Fill& f, int layer, juce::Random& r)
     for (int unit : { 2, 1 })                                   // eighths, so it stays a rhythm; 16ths if that changes nothing or is too short
     {
         const int n = f.length / unit;
-        if (n < 4) continue;
+        if (unit < f.grid || (n < 4 && unit > f.grid)) continue;
         for (int tries = 0; tries < 20; ++tries)
         {
             for (int i = n - 1; i > 0; --i)
@@ -166,6 +228,7 @@ void chopStutter (Fill& f, int layer, const std::vector<float>& level)
             c = on ? Cut { (juce::uint8) (60 + 60 * i / n), (juce::uint8) (i >= n * 7 / 8 ? 2 : 1), 0, false } : Cut {};
         }
     }
+    if (f.grid == 2) l.cuts = toEighths (l.cuts);
 }
 
 juce::ValueTree Project::toTree() const
@@ -206,6 +269,7 @@ juce::ValueTree Project::toTree() const
         c.setProperty ("stopDrums", f.stopDrums, nullptr);
         c.setProperty ("every", f.every, nullptr);
         c.setProperty ("length", f.length, nullptr);
+        c.setProperty ("grid", f.grid, nullptr);
         c.setProperty ("shown", f.numLayers(), nullptr);
         for (int k = 0; k < f.numLayers(); ++k)
         {
@@ -335,6 +399,7 @@ Project Project::fromTree (const juce::ValueTree& t)
             for (int n : { 1, 2, 4, 8, 16 }) if (every == n) f.every = n;         // (fill presets have none)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
             f.length = juce::jmin (f.length, f.every * 16);
+            f.grid = (int) c["grid"] == 2 ? 2 : 1;
             for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
             {
                 if (! c.getChild (i).hasType ("Layer")) break;

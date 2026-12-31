@@ -152,7 +152,7 @@ public:
         struct Spot { int layer = -1; Zone zone = none; int cell = -1; };
         juce::Rectangle<int> row (int layer) const;
         juce::Rectangle<int> icon (int layer, Zone) const;
-        juce::Rectangle<float> cell (int layer, int cell) const;    // cell: 0..31, see Fill
+        juce::Rectangle<float> cell (int layer, int cell) const;    // cell: 0..31, see Fill; twice as wide for 8ths
         Spot find (juce::Point<int>) const;
         void resized() override;
         void paint (juce::Graphics&) override;
@@ -179,7 +179,7 @@ public:
         int layer() const { return juce::jlimit (0, maxLayers - 1, ed.selected - firstLayer); }
 
         SpliceDrumPadEditor& ed;
-        juce::OwnedArray<juce::TextButton> fills, every, lengths;
+        juce::OwnedArray<juce::TextButton> fills, every, lengths, grids;
         juce::ToggleButton stopDrums { "Drums stop during the fill" };
         juce::TextButton plain { "Uncut" }, random { "Random cuts" }, stutter { "Stutter" };
         juce::TextButton copyRow { "Copy layer" }, removeRow { "Remove" };
@@ -188,7 +188,7 @@ public:
         void copyLayer (int layer);
         void removeLayer (int layer);
         juce::Rectangle<int> note;
-        juce::Label everyLabel, barsLabel, lengthLabel;
+        juce::Label everyLabel, barsLabel, lengthLabel, gridLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
         // Several selected cells: Ctrl + click one by one, Shift + click all up to there, also over several layers. One bit per cell.
         using Cells = std::array<juce::uint32, maxLayers>;

@@ -298,7 +298,8 @@ bool SpliceDrumPadProcessor::shuffle (int layer)
 bool SpliceDrumPadProcessor::resetOrder (int layer)
 {
     auto f = proj.fill();
-    if (! resetCuts (f, layer, phraseSteps (firstLayer + layer))) return false;
+    // (shuffled back into the first order by chance: then only that has to be forgotten)
+    if (! resetCuts (f, layer, phraseSteps (firstLayer + layer)) && proj.fill().layers[(size_t) layer].unshuffled.empty()) return false;
     edit ([&] (Project& p) { p.fill().layers[(size_t) layer] = f.layers[(size_t) layer]; });
     return true;
 }

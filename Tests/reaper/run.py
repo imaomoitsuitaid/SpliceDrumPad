@@ -164,11 +164,11 @@ try:
     print("       both:", [(round(x, 2), round(y, 2)) for x, y in same][:30])
     check(b and b[-1] < 4.33 and sum(abs(x - y) for x, y in same) < .1 * sum(x for x, _ in same), "from the middle of the note: in time with its start")
     check(not c, "silent after it")
-    a, b = loud("riser.wav", 6), loud("riser-middle.wav", 2.2, 3.8)
+    a, b = loud("rise.wav", 6), loud("rise-middle.wav", 2.2, 3.8)
     print("       riser:", a, "from its middle:", b)
-    ends = [round(level("riser.wav", 3.3 + x, 3.34 + x), 3) for x in (0, .3, .6, .95)]
+    ends = [round(level("rise.wav", 3.3 + x, 3.34 + x), 3) for x in (0, .3, .6, .95)]
     print("      ", ends)
     check(a and 3.27 < a[0] < 3.35 and 4.26 <= a[-1] < 4.32 and ends == sorted(ends) and ends[3] > 3 * ends[0], "the riser ends with the note, at its loudest")
-    check(b and b[0] < 3.83 and 4.26 <= b[-1] < 4.32 and abs(level("riser-middle.wav", .4, .44) - level("riser.wav", 4.2, 4.24)) < .02, "the same from its middle")
+    check(b and b[0] < 3.83 and 4.26 <= b[-1] < 4.32 and abs(level("rise-middle.wav", .4, .44) - level("rise.wav", 4.2, 4.24)) < .02, "the same from its middle")
 except Exception as e: check(False, "rendered sound: " + repr(e))
 sys.exit(0 if "ALL PASSED" in result and good else 1)

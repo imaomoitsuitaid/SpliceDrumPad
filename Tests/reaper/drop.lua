@@ -181,7 +181,7 @@ local function go()
   meter(2.65, 0.9) meter(4.4, 0.7)
   render("note", 0) render("note-middle", 0, 2.65) render("note-after", 0, 4.4)        -- run.py looks at them
   check(load("riser.xml"), "a riser alone, by note") wait(2)
-  render("riser", 0) render("riser-middle", 0, 3.8)
+  render("rise", 0) render("rise-middle", 0, 3.8)
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

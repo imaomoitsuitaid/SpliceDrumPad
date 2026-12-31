@@ -1465,6 +1465,10 @@ int main (int argc, char** argv)
                 press (0, V::shuffle); press (0, V::reset);
                 check (layerNow (0).cuts == c, "reset after random cuts: back to those cuts");
                 p.edit ([] (Project& q) { q.fill().layers[1].cuts = plainCuts (false, 1, 16); });
+                press (1, V::shuffle);
+                p.edit ([] (Project& q) { q.fill().layers[1].cuts = plainCuts (false, 1, 16); });
+                press (1, V::reset);
+                check (layerNow (1).unshuffled.empty(), "reset also when it was shuffled back into its order");
                 do press (1, V::shuffle); while (layerNow (1).cuts[31].vel == 0 && layerNow (1).cuts[30].vel == 0);
                 p.edit ([] (Project& q) { q.fill().length = 4; });
                 press (1, V::reset);

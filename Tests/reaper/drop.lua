@@ -110,6 +110,26 @@ local function go()
   t = tracks()
   check(#t == 2 and t[2].name == "Fill 1" and #t[2].items == 3 and t[2].items[3]:find(" back top loop 100%.wav$") ~= nil, "the fill arrives as single cuts, the last one backwards")
   if #t == 2 then render("fill", 1) end
+  do                                 -- the fade the plug-in gives to the cuts: which shape is the square of what is left?
+    local f, n = io.open(dir .. "/dc.wav", "wb"), 44100
+    f:write("RIFF" .. string.pack("<I4", 36 + n * 2) .. "WAVEfmt " .. string.pack("<I4I2I2I4I4I2I2", 16, 1, 1, 44100, 88200, 2, 16) .. "data" .. string.pack("<I4", n * 2) .. string.rep(string.pack("<i2", 16384), n)) f:close()
+    r.InsertTrackAtIndex(r.CountTracks(0), false)
+    local track = r.GetTrack(0, r.CountTracks(0) - 1)
+    local item = r.AddMediaItemToTrack(track)
+    r.SetMediaItemTake_Source(r.AddTakeToMediaItem(item), r.PCM_Source_CreateFromFile(dir .. "/dc.wav"))
+    r.SetMediaItemInfo_Value(item, "D_LENGTH", 1) r.SetMediaItemInfo_Value(item, "D_FADEINLEN", 0) r.SetMediaItemInfo_Value(item, "D_FADEOUTLEN", 1)
+    local fits = false
+    for shape = 0, 6 do
+      r.SetMediaItemInfo_Value(item, "C_FADEOUTSHAPE", shape) r.UpdateArrange()
+      local a, v = r.CreateTrackAudioAccessor(track), {}
+      for i, at in ipairs({ 0.25, 0.5, 0.75 }) do local b = r.new_array(2) b.clear() r.GetAudioAccessorSamples(a, 44100, 1, at, 1, b) v[i] = b[1] * 2 end
+      r.DestroyAudioAccessor(a)
+      say(string.format("       fade shape %d: %.3f %.3f %.3f", shape, v[1], v[2], v[3]))
+      if shape == 2 then fits = math.abs(v[1] - 0.5625) < 0.02 and math.abs(v[2] - 0.25) < 0.02 and math.abs(v[3] - 0.0625) < 0.02 end
+    end
+    check(fits, "shape 2 of a fade out falls like the fade of the cuts")
+    r.DeleteTrack(track)
+  end
   -- on tracks that are there: two for three sounds, dropped on the track of the plug-in
   if #t == 2 then r.DeleteTrack(r.GetTrack(0, 1)) end
   for i, name in ipairs({ "A", "B" }) do r.InsertTrackAtIndex(i, true) r.GetSetMediaTrackInfo_String(r.GetTrack(0, i), "P_NAME", name, true) end

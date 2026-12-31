@@ -1050,7 +1050,8 @@ void SpliceDrumPadEditor::FillView::paint (juce::Graphics& g)
                     for (int k = 0; k < bars; ++k)
                     {
                         const int from = (((x.part + shift) % steps) * peaksPerStep + (x.back ? bars - 1 - k : k)) % (steps * peaksPerStep);
-                        const float h = juce::jmax (0.03f, pk.values[(size_t) from]) * b.getHeight() * 0.92f;
+                        const float left = 1.0f - std::fmod (((float) k + 0.5f) / (float) bars * (float) x.roll, 1.0f);       // of this repeat
+                        const float h = juce::jmax (0.03f, pk.values[(size_t) from] * (left < f.fade ? (float) fadeCurve (left / f.fade) : 1.0f)) * b.getHeight() * 0.92f;
                         g.setColour (lit.withMultipliedBrightness (0.6f + 0.4f * v));
                         g.fillRect (b.getX() + (float) k * w, b.getCentreY() - h * 0.5f, w + 0.3f, h);
                     }
@@ -2147,6 +2148,16 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
         k.slider.onDragStart = k.slider.onDragEnd = [this] { proc.endGroup(); };
         k.slider.onValueChange = [this, &k, field, name] { if (! updating) proc.edit ([&] (Project& q) { q.*field = (float) k.slider.getValue(); }, name); };
     };
+    addChildComponent (fade);
+    fade.label.setText ("Fade", juce::dontSendNotification);
+    fade.label.setFont (font (12.0f));
+    fade.slider.setRange (0, 1, 0.01);
+    fade.slider.setDoubleClickReturnValue (true, 0.0);
+    fade.slider.onDragStart = fade.slider.onDragEnd = [this] { proc.endGroup(); };
+    fade.slider.onValueChange = [this] { if (! updating) proc.edit ([&] (Project& q) { q.fill().fade = (float) fade.slider.getValue(); }, "Fade"); };
+    fade.slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + " %"; };
+    fade.slider.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
+    fade.slider.setTooltip ("Every cut of this fill fades out: the further up, the earlier it begins. At 100 % right from the start of the cut.");
     top (swing, "Swing", 0, 1, 0.01, &Project::swing);
     top (master, "Volume", -40, 12, 0.1, &Project::master);
     swing.slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + " %"; };
@@ -2281,7 +2292,8 @@ void SpliceDrumPadEditor::refresh()
     for (int i = 0; i < 3; ++i) barButtons[i]->setToggleState (p.pattern().bars == 1 << i, juce::dontSendNotification);
     swing.slider.setValue (p.swing, juce::dontSendNotification);
     master.slider.setValue (p.master, juce::dontSendNotification);
-    swing.slider.updateText(); master.slider.updateText();
+    fade.slider.setValue (p.fill().fade, juce::dontSendNotification);
+    fade.slider.updateText(); swing.slider.updateText(); master.slider.updateText();
     follow.setToggleState (p.followHost, juce::dontSendNotification);
     follow.setEnabled (! p.byMidi);
     byMidi.setToggleState (p.byMidi, juce::dontSendNotification);
@@ -2387,6 +2399,7 @@ void SpliceDrumPadEditor::showTab (int t)
     for (juce::Component* c : { (juce::Component*) &templates, (juce::Component*) &addLane, (juce::Component*) &barsLabel,
                                 (juce::Component*) &patternLabel, (juce::Component*) &follow, (juce::Component*) &midiChip, (juce::Component*) &presetsTab }) c->setVisible (! on);
     swing.setVisible (t < 2);
+    fade.setVisible (t == 1);
     for (auto* all : { &patternButtons, &barButtons }) for (auto* b : *all) b->setVisible (! on);
     static const char* names[] = { "WAV", "Fill", "Cymbals", "Risers" }, * subs[] = { "all in one file", "WAV of the fill", "WAV, all in one", "WAV, all in one" };
     wavChip.text = names[t]; wavChip.sub = subs[t];
@@ -2580,7 +2593,8 @@ void SpliceDrumPadEditor::resized()
     auto knobs = juce::Rectangle<int> (line1.getRight() - 132, 4, 132, 84);
     swing.setBounds (knobs.removeFromLeft (66));
     master.setBounds (knobs);
-    line1.removeFromRight (140); line2.removeFromRight (140);
+    fade.setBounds (swing.getBounds().translated (-66, 0));
+    line1.removeFromRight (inFill() ? 206 : 140); line2.removeFromRight (inFill() ? 206 : 140);
 
     line1.removeFromLeft (176);
     play.setBounds (line1.removeFromLeft (70)); line1.removeFromLeft (8);

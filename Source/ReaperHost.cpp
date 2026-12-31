@@ -299,7 +299,7 @@ ReaperHost::Result ReaperHost::place (const std::vector<ReaperTrackItems>& track
             f->SetMediaItemInfo_Value (item, "B_LOOPSRC", i.loop ? 1 : 0);
             f->SetMediaItemInfo_Value (item, "D_FADEINLEN", i.fadeIn ? 0.0015 : 0.0);
             f->SetMediaItemInfo_Value (item, "D_FADEOUTLEN", i.fadeOut);
-            f->SetMediaItemInfo_Value (item, "C_FADEOUTSHAPE", 5);     // slow start and end, like in the plug-in
+            f->SetMediaItemInfo_Value (item, "C_FADEOUTSHAPE", i.fast ? 2 : 5);      // like in the plug-in: 5 = slow start and end, 2 = the square of what is left
             (i.reversed ? backwards : forwards).push_back (item);
             ++made;
         }

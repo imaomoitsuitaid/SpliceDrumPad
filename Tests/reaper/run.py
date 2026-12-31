@@ -99,7 +99,7 @@ def drag(n):
     if n == 6:
         press(r.left + 385, r.top + 37); release(); time.sleep(1)                  # "Only on MIDI"
         shot("onlyonmidi.png"); return
-    x, y, X, Y = r.right - 212, r.top + 27, int(W * .62), int(H * { 1: .45, 2: .25, 3: .25, 4: .33 }[n])        # below the tracks, then on the track of the plug-in
+    x, y, X, Y = r.right - (278 if n == 2 else 212), r.top + 27, int(W * .62), int(H * { 1: .45, 2: .25, 3: .25, 4: .33 }[n])        # below the tracks, then on the track of the plug-in
     press(x, y)
     for i in range(1, 21): u.SetCursorPos(x + (X - x) * i // 20, y + (Y - y) * i // 20); time.sleep(.03)
     shot(f"over{n}.png")

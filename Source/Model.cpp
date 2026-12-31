@@ -270,6 +270,7 @@ juce::ValueTree Project::toTree() const
         c.setProperty ("every", f.every, nullptr);
         c.setProperty ("length", f.length, nullptr);
         c.setProperty ("grid", f.grid, nullptr);
+        c.setProperty ("fade", f.fade, nullptr);
         c.setProperty ("shown", f.numLayers(), nullptr);
         for (int k = 0; k < f.numLayers(); ++k)
         {
@@ -400,6 +401,7 @@ Project Project::fromTree (const juce::ValueTree& t)
             for (int n : { 4, 8, 16, 32 }) if (length == n) f.length = n;
             f.length = juce::jmin (f.length, f.every * 16);
             f.grid = (int) c["grid"] == 2 ? 2 : 1;
+            f.fade = juce::jlimit (0.0f, 1.0f, (float) c["fade"]);
             for (int i = 0; i < juce::jmin (maxLayers, c.getNumChildren()); ++i)
             {
                 if (! c.getChild (i).hasType ("Layer")) break;

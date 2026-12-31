@@ -336,6 +336,7 @@ public:
     juce::TextButton midiToTracks { "MIDI to tracks" };
     juce::ToggleButton byMidi { "Only on MIDI" };               // on every page, for all of them
     Knob swing;                                                 // of the drums and the fills
+    Knob fade;                                                  // on the page of the fill
     juce::ToggleButton existing { "On existing tracks" };
     void layOutMidi();
     void showTab (int);                                         // 0 drums, 1 fill, 2 cymbals, 3 risers

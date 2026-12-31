@@ -423,6 +423,49 @@ int main (int argc, char** argv)
                 g.edit ([] (Project& q) { q.swing = 0.0f; });
             }
             {
+                // ---- fade of the cuts ----
+                const auto keep = g.project();
+                const auto listen = [&] { juce::AudioBuffer<float> b; renderFill (*g.getSnapshot(), bpm, sr, -1, b); return b; };
+                const auto level = [&] (const juce::AudioBuffer<float>& b, double from) { return b.getRMSLevel (0, (int) (from * st), (int) (0.04 * st)); };
+                // (against the same without it: that leaves the curve)
+                const auto curve = [&] (double cut, double length, double amount, const juce::String& what)
+                {
+                    g.edit ([] (Project& q) { q.fill().fade = 0.0001f; });
+                    const auto dry = listen();
+                    g.edit ([&] (Project& q) { q.fill().fade = (float) amount; });
+                    const auto wet = listen();
+                    bool good = true; juce::String all;
+                    for (double x : { 0.1, 0.3, 0.5, 0.7, 0.9 })
+                    {
+                        const double a = level (dry, cut + x * length), left = 1.0 - x - 0.02 / length, want = left < amount ? fadeCurve (left / amount) : 1.0, is = level (wet, cut + x * length) / juce::jmax (1.0e-9, a);
+                        good = good && a > 1.0e-5 && std::abs (is - want) < 0.05; all << juce::String (is, 2) << "/" << juce::String (want, 2) << " ";
+                    }
+                    check (good, what + ": " + all);
+                };
+                curve (8, 1, 1.0, "fade 100 %: from the start of the cut");
+                curve (8, 1, 0.5, "fade 50 %: the second half");
+                g.edit ([] (Project& q) { q.fill().layers[0].cuts[24].roll = 2; });
+                curve (8.5, 0.5, 1.0, "every repeat fades");
+                g.edit ([] (Project& q) { changeGrid (q.fill(), 2); });
+                curve (8, 1, 1.0, "with 8ths too");
+                g.edit ([&] (Project& q) { q = keep; q.fill().fade = 1.0f; });
+                {
+                    const auto items = g.exportItems (1);
+                    bool good = items.size() == 1 && items[0].items.size() == 16;
+                    if (good) for (auto& i : items[0].items) good = good && i.fast && std::abs (i.fadeOut - i.seconds) < 1.0e-6;
+                    check (good, "as items: each with its fade");
+                }
+                check (Project::fromTree (g.project().toTree()).fill().fade == 1.0f && Project::fromTree (g.project().toTree()).fills[1].fade == 0.0f, "saved with its fill");
+                g.setLaneSample (f0, info (kick));
+                g.edit ([] (Project& q) { q.fill().layers[0].cuts = {}; q.fill().layers[0].cuts[16] = q.fill().layers[0].cuts[17] = { 127, 1, 0, false }; q.fill().layers[0].sound.length = 1.0f; });
+                curve (0, 1, 1.0, "a hit: up to the next one");
+                {
+                    const auto items = g.exportItems (1);
+                    check (items.size() == 1 && items[0].items.size() == 2 && items[0].items[0].fast && std::abs (items[0].items[0].fadeOut - 15.0 / bpm) < 1.0e-6 && items[0].items[1].seconds > 15.0 / bpm, "and as items, the last one as long as it is");
+                }
+                g.edit ([&] (Project& q) { q = keep; });
+            }
+            {
                 // ---- steps of an 8th ----
                 const auto keep = g.project();
                 const auto cuts = [&] { return g.project().fill().layers[0].cuts; };
@@ -1409,6 +1452,10 @@ int main (int argc, char** argv)
                 click (e->fill, e->fill.cell (1, 22).getCentre());
                 check (now (1, 22).vel > 0 && now (1, 23).vel == 0 && now (1, 21).vel == 0, "a click fills one");
                 shoot (juce::String (argv[2]).replace (".png", "-eighths.png"));
+                e->fade.slider.setValue (0.8, juce::sendNotificationSync); pump (50);
+                check (e->fade.isVisible() && std::abs (p.project().fill().fade - 0.8f) < 0.001f, "the knob for the fade");
+                shoot (juce::String (argv[2]).replace (".png", "-fade.png"));
+                p.undo();
                 e->fill.grids[0]->onClick(); pump (50);
                 check (p.project().fill().grid == 1 && now (0, 17).vel > 0 && now (1, 22).vel > 0, "1/16 again");
                 p.undo(); check (p.project().fill().grid == 2, "one undo step");

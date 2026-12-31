@@ -76,6 +76,7 @@ struct Fill
     bool stopDrums = true;                                      // stopDrums: the pattern is silent once the fill has begun
     int every = 4, length = 16;                                 // bars, 16ths
     int grid = 1;                                               // 16ths in a cell of the screen. 2 = 8ths: only every second of the cuts is in use, and lasts twice as long
+    float fade = 0.0f;                                          // 0..1: this much of every cut fades out, fast at first. 1 = right from its start
     std::array<Layer, maxLayers> layers;
     int shown = 1;                                              // rows on the screen, at least; one with a sound always shows
     int numLayers() const

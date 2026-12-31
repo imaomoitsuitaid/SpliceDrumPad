@@ -223,8 +223,14 @@ void collectCuts (const Project& p, int cell, std::vector<Hit>& out)
         const double step = f.grid * 0.25, swing = cell / f.grid % 2 == 1 ? p.swing / 3.0 : 0.0;
         // what comes before a late one ends a few ms early: a hit in the phrase often starts just ahead of its step, and would be heard twice
         const double less = cell / f.grid % 2 == 0 && l.sound.loop ? 1.0 - juce::jmin (0.05 / f.grid, (double) p.swing) : 1.0;
+        const double begin = swing * step;
+        double room = 0.0;
+        if (f.fade > 0.0f && ! l.sound.loop)
+            for (int k = cell + f.grid; k < fillCells && room <= 0.0; k += f.grid)
+                if (l.cuts[(size_t) k].vel > 0) room = (k - cell) * 0.25 + (k / f.grid % 2 == 1 ? p.swing / 3.0 * step : 0.0) - begin;
+        const double every = step / n * (1.0 - swing);
         for (int r = 0; r < n; ++r)
-            out.push_back ({ (swing + (double) r / n * (1.0 - swing)) * step, step / n * (1.0 - swing) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 || p.swing > 0.0f });
+            out.push_back ({ (swing + (double) r / n * (1.0 - swing)) * step, step / n * (1.0 - swing) * less, firstLayer + i, c.vel, l.sound.loop ? (int) c.part : -1, c.back, n > 1 || p.swing > 0.0f || f.fade > 0.0f, -1.0, f.fade, r + 1 < n ? every : juce::jmax (0.0, room - r * every) });
     }
 }
 
@@ -292,7 +298,7 @@ static void setPan (float dB, float pan, float vel, float& l, float& r)
     r = g * juce::jmin (1.0f, 1.0f + pan);
 }
 
-void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool back)
+void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool back, float fade, double room)
 {
     const auto& l = s.project.at (lane);
     const auto& smp = s.samples[(size_t) lane];
@@ -313,6 +319,11 @@ void Engine::playShot (const Snapshot& s, int lane, float vel, int offset, bool 
     v.length = juce::jmin (full, lengthToSeconds (l.length) * sr);
     if (v.reverse) v.end = juce::jmin (n, v.pos + v.length * v.rate);
     setPan (l.volume, l.pan, vel, v.left, v.right);
+    if (fade > 0.0f)
+    {
+        v.stop = room > 0.0 ? juce::jmin (v.length, room * 60.0 / bpmNow * sr) : v.length;
+        v.fade = v.stop * fade;
+    }
     v.gain = l.start > 0.0f || v.reverse ? 0.0f : 1.0f;         // untouched starts keep their full attack
     v.slope = (float) (1.0 / (0.001 * sr));
     hitCounter[(size_t) lane].fetch_add (1, std::memory_order_relaxed);
@@ -338,7 +349,7 @@ void Engine::playRise (const Snapshot& s, int slot, float vel, double skip)
     hitCounter[(size_t) slot].fetch_add (1, std::memory_order_relaxed);
 }
 
-void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back)
+void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back, float fade)
 {
     const auto& l = s.project.at (lane);
     const auto& lp = s.loops[(size_t) lane];
@@ -372,6 +383,7 @@ void Engine::playSlice (const Snapshot& s, int lane, int slice, float vel, doubl
     if (back) { v.pos = std::fmod (at + gate * v.rate, (double) lp->audio.getNumSamples()); v.rate = -v.rate; }
     v.left = left; v.right = right;
     v.gate = gate;
+    v.fade = gate * fade;
     v.gain = 0.0f;
     v.slope = (float) (1.0 / (0.0015 * sr));
 }
@@ -398,8 +410,8 @@ void Engine::previewLane (const Snapshot& s, int lane, int cell)
     {
         const auto& c = s.project.fill().layers[(size_t) (lane - firstLayer)].cuts[(size_t) cell];
         const float vel = c.vel > 0 ? (float) c.vel / 127.0f : 1.0f;                   // as loud as in the fill
-        if (s.project.at (lane).loop) playSlice (s, lane, c.part, vel, (double) s.project.fill().grid, perStep, 0, true, c.back);
-        else playShot (s, lane, vel, 0, c.back);
+        if (s.project.at (lane).loop) playSlice (s, lane, c.part, vel, (double) s.project.fill().grid, perStep, 0, true, c.back, s.project.fill().fade);
+        else playShot (s, lane, vel, 0, c.back, s.project.fill().fade);
         return;
     }
     if (isCorner (lane))
@@ -442,18 +454,20 @@ void Engine::render (juce::AudioBuffer<float>& out, int from, int to)
                 if (v.gate <= 0.0) { v.target = 0.0f; v.hold = v.rate > 0.0; }
                 v.gate -= 1.0;
             }
+            const double left = v.isLoop ? v.gate : v.stop - v.played;     // of a cut that fades out
+            const float down = v.fade <= 0.0 || left >= v.fade ? 1.0f : left <= 0.0 ? 0.0f : (float) fadeCurve (left / v.fade);
             if (v.gain < v.target) v.gain = juce::jmin (v.target, v.gain + v.slope);
             else if (v.gain > v.target) v.gain = juce::jmax (v.target, v.gain - v.slope);
-            float g = v.gain;
-            if (g <= 0.0f && v.target <= 0.0f) { v.active = false; break; }
+            float g = v.gain * down;
+            if (v.gain <= 0.0f && v.target <= 0.0f) { v.active = false; break; }
             double at = v.pos;
             if (! v.isLoop)
             {
-                if (v.played >= v.length) { v.active = false; break; }
+                if (v.played >= v.length || (v.fade > 0.0 && left <= 0.0)) { v.active = false; break; }
                 // the last 60 % of a shortened sound fades out; the end of a whole file only gets a tiny fade
                 const double fade = v.rise ? juce::jmin (v.length, 0.003 * sr) : v.length * v.rate < (v.end - v.pos) - 1.0 || v.reverse ? v.length * 0.6 : juce::jmin (v.length, 0.002 * sr);
-                const double left = v.length - v.played;
-                if (left < fade) { const auto x = (float) (left / fade); g *= x * x * (3.0f - 2.0f * x); }
+                const double rest = v.length - v.played;
+                if (rest < fade) { const auto x = (float) (rest / fade); g = juce::jmin (g, v.gain * x * x * (3.0f - 2.0f * x)); }      // (the one that is further down)
                 at = v.reverse ? v.end - 1.0 - v.played * v.rate : v.pos + v.played * v.rate;
                 v.played += 1.0;
             }
@@ -593,8 +607,8 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
             if (events[next].offset > t.lastHit) continue;
             renderTo (events[next].offset);
             if (h.skip >= 0.0) playRise (s, h.lane, (float) h.vel / 127.0f, h.skip);
-            else if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back);
-            else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back);
+            else if (h.slice < 0) playShot (s, h.lane, (float) h.vel / 127.0f, at, h.back, h.fade, h.room);
+            else playSlice (s, h.lane, h.slice, (float) h.vel / 127.0f, h.length * 4.0, perStep, at, h.retrigger || h.length < 0.249, h.back, h.fade);
         }
     };
     if (midi != nullptr)
@@ -839,6 +853,7 @@ static std::vector<Clip> clipsOf (const Snapshot& s, double bpm, std::vector<Hit
                 }
             }
         }
+        c.fade = c.seconds * h.fade;
         if (c.seconds > 0.0005) out.push_back (c);
     }
     return out;

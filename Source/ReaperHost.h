@@ -17,6 +17,7 @@ struct ReaperTrackItems
         float pitch, gain;                                      // pitch: semitones on top of the rate, for loops, which keep their pitch
         bool loop, reversed, fadeIn;
         double fadeOut;                                         // seconds
+        bool fast = false;                                      // the fade out falls fast at first, as fadeCurve does
     };
     juce::String name;
     float gain, pan;

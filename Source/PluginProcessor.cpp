@@ -831,6 +831,7 @@ std::vector<ReaperTrackItems> SpliceDrumPadProcessor::itemsOf (const std::vector
                 // (cut off by the next hit before it is half way down: no slow fade)
                 const bool fades = (full < rest - 0.0001 || i.reversed) && c.seconds > full * 0.7;
                 i.fadeOut = juce::jmax (juce::jmin (0.003, c.seconds * 0.5), fades ? c.seconds - full * 0.4 : 0.0);
+                if (c.fade > i.fadeOut) { i.fadeOut = c.fade; i.fast = true; }
                 i.fadeIn = l.start > 0.0f || i.reversed;
                 t.items.push_back (i);
                 continue;
@@ -852,12 +853,15 @@ std::vector<ReaperTrackItems> SpliceDrumPadProcessor::itemsOf (const std::vector
                 if (end < 1.0e-6) end = total;
                 i.seconds = juce::jmin (left, end);
                 i.fadeOut = juce::jmin (0.003, i.seconds * 0.5);
+                i.fast = false;
+                if (c.fade > i.fadeOut && left - i.seconds < 1.0e-6) { i.fadeOut = juce::jmin (i.seconds, c.fade); i.fast = true; }
                 i.offset = (end - i.seconds) * i.rate;
                 i.qn = c.ppq + done * lastBpm / 60.0;
                 t.items.push_back (i);
                 left -= i.seconds; done += i.seconds;
             }
             if (i.reversed) continue;
+            if (c.fade > i.fadeOut) { i.fadeOut = c.fade; i.fast = true; }
             i.offset = at * i.rate;
             t.items.push_back (i);
         }

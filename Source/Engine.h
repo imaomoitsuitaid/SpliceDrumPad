@@ -42,9 +42,12 @@ bool soundOfNote (const Snapshot&, int channel, int note, int& lane, int& slice)
 using SnapshotPtr = std::shared_ptr<const Snapshot>;
 
 // Everything one pattern plays, in order. Shared by the sequencer and the MIDI export.
-struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; double skip = -1.0; };       // slice -1 = one-shot; skip >= 0: a riser, from this second on
+struct Hit { double ppq, length; int lane, vel, slice; bool back = false, retrigger = false; double skip = -1.0;       // slice -1 = one-shot; skip >= 0: a riser, from this second on
+             float fade = 0.0f; double room = 0.0; };           // see Fill::fade. room: beats up to the next one on this layer, 0 = none (one-shots only)
 void collectHits (const Project&, int step, std::vector<Hit>&); // appends the hits of one step, ppq from the pattern start
 void collectCuts (const Project&, int cell, std::vector<Hit>&);  // the same for one cell of the fill, ppq from the start of the cell
+
+inline double fadeCurve (double left) { return left * left; }   // left: 1 at the start of the fade, 0 at its end
 
 // A riser: the part of the file that plays (samples), and how long that takes. A shortened one keeps its end.
 struct Rise { double from = 0.0, to = 0.0, seconds = 0.0; };
@@ -83,12 +86,13 @@ private:
         bool hold = false;                                      // loops: fades out standing still, so nothing of the next hit slips through
         float left = 1.0f, right = 1.0f;
         double played = 0.0, length = 0.0;                      // output samples
+        double fade = 0.0, stop = 0.0;                          // cuts of the fill: the last samples before stop (loops: the gate) fade out
         float gain = 0.0f, target = 1.0f, slope = 0.01f;
         double gate = 0.0;                                      // loops: output samples until the slice ends
         juce::uint32 age = 0;
     };
-    void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false);
-    void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false);
+    void playShot (const Snapshot&, int lane, float vel, int offset, bool back = false, float fade = 0.0f, double room = 0.0);
+    void playSlice (const Snapshot&, int lane, int slice, float vel, double steps, double samplesPerStep, int offset, bool retrigger, bool back = false, float fade = 0.0f);
     void playRise (const Snapshot&, int slot, float vel, double skip);
     void releaseLane (int lane, int offset);
     Voice& freeVoice();
@@ -108,7 +112,7 @@ bool renderCorner (const Snapshot&, double bpm, double sampleRate, int corner, i
 int barsBefore (const Snapshot&, double bpm, int corner);       // whole bars that the risers need
 bool renderPhrase (const Snapshot&, double bpm, double sampleRate, juce::AudioBuffer<float>& out);                // the pattern up to and including the fill
 // Every hit as a piece of its own. One-shots end where the next hit cuts them; neighbouring slices of a loop stay in one piece.
-struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards)
+struct Clip { int slot; double ppq, seconds, offset; float gain; bool loop, back, cut, rise = false; double fade = 0.0; };       // offset: seconds into the loop at the tempo of the project (back: into the loop played backwards). fade: the last seconds of it, see fadeCurve
 std::vector<Clip> collectClips (const Snapshot&, double bpm, int page);   // 0 pattern, 1 fill, 2 cymbals, 3 risers
 // The drums as notes in the DAW play them. ppq from the start of the song; notes that the fill silences are left out.
 constexpr double chordTime = 0.04;                               // beats: notes that begin this close together are one start

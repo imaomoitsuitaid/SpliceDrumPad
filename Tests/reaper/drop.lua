@@ -115,19 +115,15 @@ local function go()
     f:write("RIFF" .. string.pack("<I4", 36 + n * 2) .. "WAVEfmt " .. string.pack("<I4I2I2I4I4I2I2", 16, 1, 1, 44100, 88200, 2, 16) .. "data" .. string.pack("<I4", n * 2) .. string.rep(string.pack("<i2", 16384), n)) f:close()
     r.InsertTrackAtIndex(r.CountTracks(0), false)
     local track = r.GetTrack(0, r.CountTracks(0) - 1)
-    local item = r.AddMediaItemToTrack(track)
-    r.SetMediaItemTake_Source(r.AddTakeToMediaItem(item), r.PCM_Source_CreateFromFile(dir .. "/dc.wav"))
-    r.SetMediaItemInfo_Value(item, "D_LENGTH", 1) r.SetMediaItemInfo_Value(item, "D_FADEINLEN", 0) r.SetMediaItemInfo_Value(item, "D_FADEOUTLEN", 1)
-    local fits = false
-    for shape = 0, 6 do
-      r.SetMediaItemInfo_Value(item, "C_FADEOUTSHAPE", shape) r.UpdateArrange()
-      local a, v = r.CreateTrackAudioAccessor(track), {}
-      for i, at in ipairs({ 0.25, 0.5, 0.75 }) do local b = r.new_array(2) b.clear() r.GetAudioAccessorSamples(a, 44100, 1, at, 1, b) v[i] = b[1] * 2 end
-      r.DestroyAudioAccessor(a)
-      say(string.format("       fade shape %d: %.3f %.3f %.3f", shape, v[1], v[2], v[3]))
-      if shape == 2 then fits = math.abs(v[1] - 0.5625) < 0.02 and math.abs(v[2] - 0.25) < 0.02 and math.abs(v[3] - 0.0625) < 0.02 end
+    for shape = 0, 5 do                -- one a second; run.py looks at them
+      local item = r.AddMediaItemToTrack(track)
+      local take = r.AddTakeToMediaItem(item)
+      r.SetMediaItemTake_Source(take, r.PCM_Source_CreateFromFile(dir .. "/dc.wav")) r.SetActiveTake(take)
+      r.SetMediaItemInfo_Value(item, "D_POSITION", shape) r.SetMediaItemInfo_Value(item, "D_LENGTH", 1)
+      r.SetMediaItemInfo_Value(item, "D_FADEINLEN", 0) r.SetMediaItemInfo_Value(item, "D_FADEOUTLEN", 1) r.SetMediaItemInfo_Value(item, "C_FADEOUTSHAPE", shape)
     end
-    check(fits, "shape 2 of a fade out falls like the fade of the cuts")
+    r.UpdateArrange() wait(1)
+    render("shapes", r.CountTracks(0) - 1)
     r.DeleteTrack(track)
   end
   -- on tracks that are there: two for three sounds, dropped on the track of the plug-in

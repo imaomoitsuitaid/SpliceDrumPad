@@ -144,6 +144,10 @@ try:
     cells = [(round(level("fill.wav", 3 + i * .125 + .005, 3 + i * .125 + .035), 3), round(level("fill.wav", 3 + i * .125 + .09, 3 + i * .125 + .12), 3)) for i in range(3)]
     print("      ", cells)
     check(all(a > .1 and a > 3 * b for a, b in cells[:2]) and cells[2][1] > .1 and cells[2][1] > 3 * cells[2][0], "the third cut of the fill plays backwards")
+    # fades of an even sound, C_FADEOUTSHAPE 0 to 5: the cuts of a fill use 2 for the square of what is left
+    shapes = [[round(level("shapes.wav", n + x - .005, n + x + .005) / max(1e-9, level("shapes.wav", n + .001, n + .003)), 2) for x in (.25, .5, .75)] for n in range(6)]
+    for n, x in enumerate(shapes): print("       fade shape", n, x)
+    check(all(abs(a - b) < .03 for a, b in zip(shapes[2], (.5625, .25, .0625))), "shape 2 of a fade out falls like the fade of the cuts")
     # "Only on MIDI", one note from 2.3 s to 4.3 s
     def loud(name, length, offset=0): return [round(offset + i * .02, 2) for i in range(int(length / .02)) if level(name, i * .02, i * .02 + .02) > .02]
     a, b, c = loud("note.wav", 6), loud("note-middle.wav", 3.3, 2.65), loud("note-after.wav", 1.5, 4.4)

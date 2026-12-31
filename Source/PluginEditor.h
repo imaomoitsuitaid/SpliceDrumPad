@@ -227,6 +227,7 @@ public:
         enum Zone { name, star, dice, mute, solo, cells, none, add, addDice };
         struct Spot { int row = -1; Zone zone = none; int cell = -1; };
         const Corner& data() const { return ed.proc.project().corners[(size_t) corner]; }
+        bool byNote() const { return corner == 1 && ed.proc.project().byMidi && ed.proc.reaper.available(); }       // then the risers end with the notes
         int rows() const { return data().numRows(); }
         bool hasAddRow() const { return rows() < maxRows; }
         int slot (int r) const { return cornerSlot (corner, r); }

@@ -619,6 +619,36 @@ int main (int argc, char** argv)
             at (run (notes ({ { 5, 39, 40 } }), 60), { 5, 9, 13, 17, 19, 21, 25, 29, 33, 37 }, "MIDI only: all four count from the start of the note");
             g.edit ([] (Project& q) { q.corners[0].withFill = false; q.corners[0].every = 1; q.sounds[0] = q.sounds[1] = false; });
             at (run (notes ({ { 5, 23, 40 } }), 60), { 5, 9, 17, 19, 21 }, "MIDI only: cymbals every bar from the note on");
+            {
+                // ---- where the DAW tells how long the notes are, the riser ends with the note ----
+                g.edit ([] (Project& q) { q.sounds[2] = false; });
+                const auto told = [&] (std::vector<std::array<double, 3>> list, double from = 0.0)
+                {
+                    std::vector<DawNote> known;
+                    for (auto& x : list) known.push_back ({ x[0] / 4, (x[1] - x[0]) / 4, 1, (int) x[2], 100 });
+                    g.setDawNotes (known);
+                    if (from > 0.0) return play (g, sr, bpm, from / 4, 60 * st / sr, nullptr);
+                    return run (notes (list), 60);
+                };
+                steps (ri, { { 15, 100 } });
+                at (told ({ { 5, 28, 40 } }), { 16, 24, 26 }, "riser by note: its end is the end of the note");
+                at (told ({ { 5.3, 40.6, 40 } }), { 28.6, 36.6, 38.6 }, "off the grid, a long note: once, at its end");
+                at (told ({ { 5, 14, 40 } }), { 10, 12 }, "longer than the note: from its middle");
+                at (told ({ { 0, 16, 40 }, { 16, 30, 43 } }), { 4, 12, 14, 18, 26, 28 }, "every note has its own");
+                at (told ({ { 0, 40, 40 }, { 18, 34, 43 } }), { 6, 14, 16, 28, 36, 38 }, "a new note over one that is held: that is an end too");
+                at (told ({ { 0, 20, 40 }, { 0, 16, 43 } }), { 8, 16, 18 }, "a chord: its longest note");
+                steps (ri, { { 11, 100 } });
+                at (told ({ { 5, 28, 40 } }), { 12, 20, 22 }, "a step further left ends a beat earlier");
+                steps (ri, { { 15, 100 } });
+                at (told ({ { 5, 40, 40 } }, 30.0), { 6, 8 }, "playback from the middle of it");
+                {
+                    const auto b = told ({ { 5, 28, 40 } });
+                    check (b.getMagnitude ((int) (28 * st + 0.006 * sr), (int) (10 * st)) == 0.0f, "nothing after the note");
+                }
+                g.setDawNotes ({});
+                at (run (notes ({ { 5, 23, 40 } }), 60), { 9, 17, 19 }, "from a keyboard: every few bars, as before");
+                g.edit ([] (Project& q) { q.sounds[2] = true; });
+            }
             g.edit ([] (Project& q) { q.corners[0].withFill = true; q.sounds[0] = q.sounds[1] = true; q.pattern().steps[0] = {}; });
             steps (ri, { { 15, 100 } });
             g.edit ([] (Project& q) { q.byMidi = false; q.corners[0].withFill = q.corners[1].withFill = false; q.corners[0].every = 2; });

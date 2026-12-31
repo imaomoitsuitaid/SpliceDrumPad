@@ -523,6 +523,11 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
         const auto period = [&] (int c) { return (juce::int64) 16 * (t.cornerEvery > 0 ? t.cornerEvery : follows (c) ? (t.every > 0 ? t.every : fill.every) : p.corners[(size_t) c].every); };
         const auto cornerCell = [&] (int c, juce::int64 k)      // -1: not in that bar
         {
+            if (c == 1 && t.riseLine >= 0.0)
+            {
+                const auto at = (int) std::floor (((double) k * 0.25 - t.riseLine) * 4.0 + 1.0e-6) + cornerCells;
+                return at >= 0 && at < cornerCells ? at : -1;
+            }
             const auto n = period (c);
             if (follows (c)) k += t.fillShift;
             if (c == 1) return k < 0 || k % n < n - cornerCells ? -1 : (int) (k % n - (n - cornerCells));
@@ -584,6 +589,13 @@ void Engine::process (juce::AudioBuffer<float>& out, int numSamples, const Snaps
                         events[num++] = { juce::jlimit (0, numSamples - 1, (int) ((when - now) / ppqPerSample)), { 0.0, 0.0, slot, vel, -1, false, false, juce::jmax (0.0, seconds - (end - when) / perSecond) } };
                 };
                 const double after = riseEnd (c);               // the bar line, or before it
+                if (t.riseLine >= 0.0)
+                {
+                    const double end = t.riseLine + after, begin = end - seconds * perSecond;
+                    if (begin >= from - 1.0e-9 && begin < to - 1.0e-9) put (begin + shift, end + shift);
+                    else if (! (goesOn && riseOn) && begin < from && end > from) put (now, end + shift);
+                    continue;
+                }
                 const double every = (double) period (1) * 0.25, takes = juce::jmin (every, seconds * perSecond), first = follows (1) ? every + after : 1.0e-6;
                 double end = (std::floor ((now - after) / every + 1.0e-9) + 1.0) * every + after;
                 if (! (goesOn && riseOn) && end >= first && end - takes < now) put (now, end);
@@ -723,6 +735,20 @@ bool renderPhrase (const Snapshot& s, double bpm, double sampleRate, juce::Audio
 
 static std::vector<Clip> clipsOf (const Snapshot&, double bpm, std::vector<Hit>);
 
+std::vector<std::pair<double, double>> spansOf (const std::vector<DawNote>& notes)
+{
+    std::vector<std::pair<double, double>> spans;
+    for (auto& n : notes)
+    {
+        const double end = n.ppq + n.length;
+        if (! spans.empty() && n.ppq - spans.back().first < chordTime) { spans.back().second = juce::jmax (spans.back().second, end); continue; }
+        const double held = spans.empty() ? 0.0 : spans.back().second;
+        if (! spans.empty()) spans.back().second = juce::jmin (held, n.ppq);
+        spans.push_back ({ n.ppq, held > n.ppq ? juce::jmax (held, end) : end });
+    }
+    return spans;
+}
+
 std::vector<Clip> collectClips (const Snapshot& s, double bpm, const std::vector<DawNote>& notes)
 {
     const auto& p = s.project;
@@ -733,15 +759,7 @@ std::vector<Clip> collectClips (const Snapshot& s, double bpm, const std::vector
     if (p.byMidi)
     {
         // then they do not play single sounds: the pattern runs from the start of each to its end
-        std::vector<std::pair<double, double>> spans;
-        for (auto& n : notes)
-        {
-            const double end = n.ppq + n.length;
-            if (! spans.empty() && n.ppq - spans.back().first < chordTime) { spans.back().second = juce::jmax (spans.back().second, end); continue; }
-            const double held = spans.empty() ? 0.0 : spans.back().second;
-            if (! spans.empty()) spans.back().second = juce::jmin (held, n.ppq);
-            spans.push_back ({ n.ppq, held > n.ppq ? juce::jmax (held, end) : end });
-        }
+        const auto spans = spansOf (notes);
         std::vector<Clip> out;
         for (auto& x : spans)
         {

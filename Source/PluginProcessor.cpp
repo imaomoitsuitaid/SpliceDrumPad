@@ -604,8 +604,16 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
     const auto findBegun = [&] (double q) -> const DawNote*
     {
         const DawNote* found = nullptr;
-        if (known != nullptr) for (auto& x : *known) if (x.ppq < q - 0.01 && x.ppq + x.length > q + 0.01) found = &x;
+        if (known != nullptr) for (auto& x : known->notes) if (x.ppq < q - 0.01 && x.ppq + x.length > q + 0.01) found = &x;
         return found;
+    };
+    // The risers end where the note ends. Only the DAW can know that beforehand; from a keyboard they come every few bars
+    const auto findEnd = [&]
+    {
+        if (known == nullptr) return;                           // (or busy: what was known stays)
+        gate.line = -1.0;
+        double nearest = chordTime * 1.1;
+        for (auto& x : known->spans) if (const double d = std::abs (x.first - gate.anchor); d < nearest) { nearest = d; gate.line = x.second; }
     };
     int at = 0;
     // stops: a note ends or begins there. A step at that very place belongs to what comes then, not to what ends
@@ -621,6 +629,7 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
                 juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), at, end - at);
                 t.playing = gate.open;
                 t.ppq = juce::jmax (0.0, start + at * perSample - gate.anchor);
+                t.riseLine = gate.open && gate.line > gate.anchor ? gate.line - gate.anchor : -1.0;
                 t.lastHit = end - at - 1 - (stops || ends ? juce::roundToInt (0.001 * sr) : 0);
                 engine.process (part, end - at, s, t, nullptr);
                 at = end;
@@ -635,6 +644,7 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
         gate.end = 0.0;
         if (auto* x = findBegun (start)) { gate.open = true; gate.anchor = x->ppq; gate.end = x->ppq + x->length; }
     }
+    if (gate.open) findEnd();
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
@@ -653,6 +663,8 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
             gate.open = true;
             gate.anchor = q;
             gate.end = 0.0;
+            gate.line = -1.0;
+            findEnd();
         }
         else if (gate.held.none()) { gate.open = false; gate.end = 0.0; }
     }
@@ -664,7 +676,9 @@ void SpliceDrumPadProcessor::playByNotes (juce::AudioBuffer<float>& buffer, cons
 
 void SpliceDrumPadProcessor::setDawNotes (std::vector<DawNote> notes)
 {
-    NoteList list = notes.empty() ? nullptr : std::make_shared<const std::vector<DawNote>> (std::move (notes));
+    std::stable_sort (notes.begin(), notes.end(), [] (const DawNote& a, const DawNote& b) { return a.ppq < b.ppq; });
+    auto spans = spansOf (notes);
+    NoteList list = notes.empty() ? nullptr : std::make_shared<const Notes> (Notes { std::move (notes), std::move (spans) });
     const juce::ScopedLock sl (modelLock);
     if (dawNotes != nullptr) keepAlive (dawNotes);
     const juce::SpinLock::ScopedLockType sl2 (commandLock);

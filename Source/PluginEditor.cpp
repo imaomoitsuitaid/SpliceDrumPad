@@ -1536,7 +1536,7 @@ SpliceDrumPadEditor::CornerView::CornerView (SpliceDrumPadEditor& e, int c) : ed
     everyLabel.setText ("every", juce::dontSendNotification);
     barsLabel.setText ("bars", juce::dontSendNotification);
     for (auto* l : { &everyLabel, &barsLabel }) l->setFont (font (12.5f));
-    withFill.setTooltip ("On: the bar is the one right after the fill, as often as the fill on its page is set to come. With \"Only on MIDI notes\" there: after the notes that last up to a bar line.");
+    withFill.setTooltip ("On: the bar is the one right after the fill, as often as the fill on its page is set to come.");
     withFill.onClick = [this] { const bool b = withFill.getToggleState(); ed.proc.edit ([&] (Project& p) { p.corners[(size_t) corner].withFill = b; }); };
     copyRow.setTooltip ("The selected layer once more, with its sound, settings and steps");
     removeRow.setTooltip ("Takes the selected layer away");
@@ -1558,8 +1558,9 @@ void SpliceDrumPadEditor::CornerView::refresh()
 {
     const auto& k = data();
     withFill.setToggleState (k.withFill, juce::dontSendNotification);
-    for (int i = 0; i < every.size(); ++i) { every[i]->setToggleState (k.every == 1 << i, juce::dontSendNotification); every[i]->setEnabled (! k.withFill); }
-    for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! k.withFill);
+    for (int i = 0; i < every.size(); ++i) { every[i]->setToggleState (k.every == 1 << i, juce::dontSendNotification); every[i]->setEnabled (! k.withFill && ! byNote()); }
+    for (auto* l : { &everyLabel, &barsLabel }) l->setEnabled (! k.withFill && ! byNote());
+    withFill.setEnabled (! byNote());
     copyRow.setEnabled (rows() < maxRows);
     removeRow.setEnabled (rows() > 1 || ! k.empty());
     repaint();
@@ -1619,7 +1620,7 @@ void SpliceDrumPadEditor::CornerView::paint (juce::Graphics& g)
     const auto snap = ed.proc.getSnapshot();
     g.setColour (C::dim);
     g.setFont (font (11.0f));
-    g.drawFittedText (corner == 1 ? "A riser starts earlier and ends with the step that is on, the last one is the bar line" : "A cymbal rings on to its end", note, juce::Justification::centredRight, 2);
+    g.drawFittedText (byNote() ? "\"Only on MIDI\" is on: the last step is the end of the note, wherever that is" : corner == 1 ? "A riser starts earlier and ends with the step that is on, the last one is the bar line" : "A cymbal rings on to its end", note, juce::Justification::centredRight, 2);
     for (int c = 0; c < cornerCells; c += 4)
         g.drawText (corner == 1 ? juce::String (4 - c / 4) + (c == 12 ? " beat to go" : " beats to go") : c == 0 ? juce::String ("bar line") : "beat " + juce::String (c / 4 + 1), cell (0, c).withY ((float) headerHeight).withHeight ((float) rulerHeight).withWidth (80.0f).translated (3.0f, 0.0f), juce::Justification::centredLeft);
     const int playing = ed.proc.playingCorner (corner);
@@ -2029,7 +2030,7 @@ SpliceDrumPadEditor::SpliceDrumPadEditor (SpliceDrumPadProcessor& p) : AudioProc
                                 (juce::Component*) &follow, (juce::Component*) &bpm, (juce::Component*) &status, (juce::Component*) &patternLabel, (juce::Component*) &barsLabel,
                                 (juce::Component*) &midiChip, (juce::Component*) &wavChip, (juce::Component*) &stemsChip }) addAndMakeVisible (c);
     addAndMakeVisible (byMidi);
-    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step on the left, the fill too, and stop where it ends. \"every\" counts from the start of the note.");
+    byMidi.setTooltip ("For all four: drums, fill, cymbals and risers. Put a MIDI item on the track of this plug-in: they sound only while there is a note, any note. They begin with it, from the first step on the left, the fill too, and stop where it ends. \"every\" counts from the start of the note. Risers end where the note ends (in REAPER, where that is known beforehand).");
     byMidi.onClick = [this]
     {
         const bool b = byMidi.getToggleState();

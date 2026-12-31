@@ -152,13 +152,15 @@ private:
     void playByNotes (juce::AudioBuffer<float>&, const Snapshot&, Engine::Transport&, const juce::MidiBuffer&);
     struct NoteGate
     {
+        double line = -1.0;                                     // where the note will end, if the DAW has told. < 0: unknown
         std::bitset<16 * 128> held;
         bool open = false, running = false;
         double anchor = 0.0, end = 0.0, expected = 0.0;         // end: only known if the DAW was asked
         void reset() { held.reset(); open = running = false; }
     } gate;
     // REAPER only: where the notes on the track are, for playback that begins in the middle of one
-    using NoteList = std::shared_ptr<const std::vector<DawNote>>;
+    struct Notes { std::vector<DawNote> notes; std::vector<std::pair<double, double>> spans; };
+    using NoteList = std::shared_ptr<const Notes>;
     NoteList dawNotes;
     int noteTimer = 0;
     double freePpq = 0.0, sr = 44100.0, seenBpm = 0.0;

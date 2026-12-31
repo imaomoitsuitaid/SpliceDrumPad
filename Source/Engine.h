@@ -66,6 +66,7 @@ public:
                        int fillShift = 0;                       // 16ths: this much further on for the fill and what goes by it
                        std::array<bool, numCorners> corners {}; // cymbals, risers
                        int cornerEvery = 0;                     // bars, 0 = as set there
+                       double riseLine = -1.0;                  // >= 0: the risers come once, and this is the line they end on, not every few bars
                        int lastHit = 1 << 30; };                // sample after which nothing begins, because it all ends right then
     // Adds the pattern (if playing), the MIDI input and previews to the buffer.
     void process (juce::AudioBuffer<float>&, int numSamples, const Snapshot&, const Transport&, const juce::MidiBuffer* midi = nullptr);
@@ -118,5 +119,7 @@ std::vector<Clip> collectClips (const Snapshot&, double bpm, int page);   // 0 p
 constexpr double chordTime = 0.04;                               // beats: notes that begin this close together are one start
 struct DawNote { double ppq, length; int channel, note, vel; };
 std::vector<Clip> collectClips (const Snapshot&, double bpm, const std::vector<DawNote>&);
+// From where to where the pattern runs with "Only on MIDI": a new note ends what is there and starts again. notes in order
+std::vector<std::pair<double, double>> spansOf (const std::vector<DawNote>& notes);
 bool writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate);
 bool writeMidi (const juce::File&, const Snapshot&);

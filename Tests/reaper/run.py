@@ -54,6 +54,13 @@ def sound(name, seconds, hits, decay):
 kick = sound("kick.wav", .2, [0], .05)
 snare = sound("snare.wav", .15, [0], .05)
 loop = sound("top loop 100.wav", 2.4, [i * .15 for i in range(16)], .03)      # has to be stretched to 120
+riser = work / "riser.wav"                                                    # one second, louder and louder
+with wave.open(str(riser), "wb") as w:
+    rnd = random.Random(2)
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+    w.writeframes(b"".join(struct.pack("<h", int((.1 + .8 * i / 44100) * rnd.uniform(-1, 1) * 32000)) for i in range(44100)))
+(work / "riser.xml").write_text('<?xml version="1.0" encoding="UTF-8"?> <SpliceDrumPad version="1" bpm="120" followHost="1" onlyOnMidi="1" hear_drums="0" hear_fill="0" hear_cymbals="0" hear_risers="1">'
+    + '<Risers upToLine="1" every="4"><Row kind="FX" path="%s" length="1" steps="%s7f"/></Risers></SpliceDrumPad>' % (riser, "00" * 15), encoding="utf-8")
 def steps(on): return "".join("%02x%x" % on[i] if i in on else "001" for i in range(64))
 def cuts(on): return "".join("%02x%x%x%03x" % on[i] if i in on else "0010000" for i in range(32))
 lane = '<Lane kind="{}" path="{}" loop="{}" length="1"/>'
@@ -157,5 +164,11 @@ try:
     print("       both:", [(round(x, 2), round(y, 2)) for x, y in same][:30])
     check(b and b[-1] < 4.33 and sum(abs(x - y) for x, y in same) < .1 * sum(x for x, _ in same), "from the middle of the note: in time with its start")
     check(not c, "silent after it")
+    a, b = loud("riser.wav", 6), loud("riser-middle.wav", 2.2, 3.8)
+    print("       riser:", a, "from its middle:", b)
+    ends = [round(level("riser.wav", 3.3 + x, 3.34 + x), 3) for x in (0, .3, .6, .95)]
+    print("      ", ends)
+    check(a and 3.27 < a[0] < 3.35 and 4.26 <= a[-1] < 4.32 and ends == sorted(ends) and ends[3] > 3 * ends[0], "the riser ends with the note, at its loudest")
+    check(b and b[0] < 3.83 and 4.26 <= b[-1] < 4.32 and abs(level("riser-middle.wav", .4, .44) - level("riser.wav", 4.2, 4.24)) < .02, "the same from its middle")
 except Exception as e: check(False, "rendered sound: " + repr(e))
 sys.exit(0 if "ALL PASSED" in result and good else 1)

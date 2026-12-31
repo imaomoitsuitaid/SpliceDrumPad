@@ -77,9 +77,12 @@ local function go()
   local track = r.GetTrack(0, 0)
   r.GetSetMediaTrackInfo_String(track, "P_NAME", "plug-in", true)
   local fx = r.TrackFX_AddByName(track, "Splice Drum Pad", false, 1)
-  local f = io.open(dir .. "/state.xml") local xml = f:read("a") f:close()
-  local state = string.pack("<I4I4", 0x21324356, #xml) .. xml .. "\0"
-  local ok = r.TrackFX_SetNamedConfigParm(track, fx, "vst_chunk", enc(string.pack("<I4I4", #state, 1) .. state .. string.pack("<I4I4", 0, 0)))
+  local function load(name)
+    local f = io.open(dir .. "/" .. name) local xml = f:read("a") f:close()
+    local state = string.pack("<I4I4", 0x21324356, #xml) .. xml .. "\0"
+    return r.TrackFX_SetNamedConfigParm(r.GetTrack(0, 0), 0, "vst_chunk", enc(string.pack("<I4I4", #state, 1) .. state .. string.pack("<I4I4", 0, 0)))
+  end
+  local ok = load("state.xml")
   check(fx == 0 and ok, "plug-in loaded")
   wait(1)
   r.TrackFX_Show(track, 0, 3)
@@ -177,6 +180,8 @@ local function go()
   end
   meter(2.65, 0.9) meter(4.4, 0.7)
   render("note", 0) render("note-middle", 0, 2.65) render("note-after", 0, 4.4)        -- run.py looks at them
+  check(load("riser.xml"), "a riser alone, by note") wait(2)
+  render("riser", 0) render("riser-middle", 0, 3.8)
   say(bad == 0 and "ALL PASSED" or "FAILED")
 end
 local co = coroutine.create(function() wait(3) go() end)

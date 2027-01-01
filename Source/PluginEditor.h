@@ -190,7 +190,7 @@ public:
         juce::Rectangle<int> note;
         juce::Label everyLabel, barsLabel, lengthLabel, gridLabel;
         int current = -1, dropLayer = -1, paintLayer = -1, lastPainted = -1;      // current: the selected cell
-        // Several selected cells: Ctrl + click one by one, Shift + click all up to there, also over several layers. One bit per cell.
+        // Several selected cells: Ctrl (or Alt) + click one by one, Shift + click all up to there, also over several layers. One bit per cell.
         using Cells = std::array<juce::uint32, maxLayers>;
         Cells picked {};
         static bool has (const Cells& p, int layer, int cell) { return (p[(size_t) layer] >> cell & 1u) != 0; }
@@ -200,11 +200,12 @@ public:
         void clearPicked() { picked = {}; anchorLayer = anchorCell = -1; }
         int anchorLayer = -1, anchorCell = -1;                  // where a Shift + click starts
         // Selected cuts being dragged to the side
-        int moveLayer = -1, moveFrom = -1, movedBy = 0;
+        int moveLayer = -1, moveFrom = -1, movedBy = 0, movedLayers = 0;
+        bool startedCopy = false, onlyThis = false;             // dragged with Ctrl: a copy, also onto other layers. onlyThis: it was not one of the selected ones
         bool moveCopy = false, hasMoved = false, pickOff = false, pickOne = false;       // pickOff, pickOne: what the click does if it does not become a drag
         Cells moving {}, pickedBefore {};
         std::array<std::array<Cut, fillCells>, maxLayers> beforeMove {};
-        // Ctrl + click or drag: every cell the mouse passes falls silent
+        // Right-click or right-drag: every cell the mouse passes falls silent
         bool erasing = false;
         juce::Point<int> erasedTo;
         void eraseCuts (juce::Point<int>);
@@ -262,8 +263,10 @@ public:
         juce::Rectangle<int> note;
         int dropRow = -1;
         // what the mouse is doing with the steps
-        enum class Doing { nothing, painting, erasing, holding, moving, strength } doing = Doing::nothing;     // holding: a step that is on, the direction is still open
+        enum class Doing { nothing, painting, erasing, holding, moving, copying, strength } doing = Doing::nothing;     // holding: a step that is on, the direction is still open
         int heldRow = -1, heldCell = -1, heldVel = 0;
+        int copyRowTo = -1, copyCellTo = -1;                    // Ctrl + drag: where the copy is now
+        Corner beforeCopy;
         std::array<float, maxRows> light {};
         std::array<int, maxRows> seen {};
     };

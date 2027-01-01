@@ -1209,7 +1209,7 @@ int main (int argc, char** argv)
                 check (now == want, "Alt: a copy");
                 p.undo();
                 // several at once
-                const auto alt = left.withFlags (juce::ModifierKeys::altModifier), ctrl = left.withFlags (juce::ModifierKeys::ctrlModifier), shift = left.withFlags (juce::ModifierKeys::shiftModifier);
+                const auto alt = left.withFlags (juce::ModifierKeys::altModifier), ctrl = left.withFlags (juce::ModifierKeys::ctrlModifier), right = juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier), shift = left.withFlags (juce::ModifierKeys::shiftModifier);
                 auto cellAt = [&] (int l, int c) { return e->fill.cell (l, c).getCentre(); };
                 auto wheel = [&] (int c) { const auto t = juce::Time::getCurrentTime(); juce::MouseWheelDetails d {}; d.deltaY = 0.5f; e->fill.mouseWheelMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), cellAt (0, c), {}, 0.0f, 0, 0, 0, 0, &e->fill, &e->fill, t, cellAt (0, c), t, 0, false), d); };
                 p.edit ([first] (Project& q) { auto& c = q.fill().layers[0].cuts; for (int i = first; i < fillCells; ++i) c[(size_t) i] = i >= 26 && i < 31 ? Cut { 100, 1, (juce::int16) i, false } : Cut {}; q.fill().layers[2].cuts[27] = { 90, 1, 3, false }; q.fill().layers[2].cuts[26] = {}; });
@@ -1270,21 +1270,43 @@ int main (int argc, char** argv)
                     p.undo();
                     check (now == five, "and back");
                 }
-                // Ctrl: an eraser
+                // Ctrl: selects like Alt, and drags a copy
+                click (e->fill, cellAt (0, 26)); click (e->fill, cellAt (0, 28), ctrl);
+                check (e->fill.targets()[0] == (1u << 26 | 1u << 28) && now == five, "Ctrl + click adds a cell and silences nothing");
+                drag ({ 28, 30, 25 }, ctrl);
+                want = five; want[25] = five[28]; want[23] = five[26];
+                check (now == want, "Ctrl + drag copies all selected ones, those passed over come back");
+                p.undo(); check (now == five, "one undo step");
+                click (e->fill, cellAt (0, 26));
+                drag ({ 29, 24 }, ctrl);
+                want = five; want[24] = five[29];
+                check (now == want, "one that is not selected is copied alone");
+                p.undo();
+                {
+                    const auto t = juce::Time::getCurrentTime();
+                    auto ev = [&] (juce::Point<float> to) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), to, ctrl, 1.0f, 0, 0, 0, 0, &e->fill, &e->fill, t, cellAt (0, 30), t, 1, true); };
+                    const int steps = p.phraseSteps (firstLayer + 2);
+                    e->fill.mouseDown (ev (cellAt (0, 30))); e->fill.mouseDrag (ev (cellAt (2, 27))); e->fill.mouseDrag (ev (cellAt (2, 30))); e->fill.mouseUp (ev (cellAt (2, 30)));
+                    auto there = other; there[30] = five[30]; there[30].part = (juce::int16) (five[30].part % steps);
+                    check (now == five && p.project().fill().layers[2].cuts == there && e->selected == firstLayer + 2, "Ctrl + drag straight down: a copy on another layer, no strength");
+                    p.undo(); check (now == five && p.project().fill().layers[2].cuts == other, "one undo step");
+                    drag ({ 24, 28 }, ctrl); check (now == five, "Ctrl + drag from an empty cell: nothing");
+                }
+                // the right button: an eraser
                 click (e->fill, cellAt (0, 26)); click (e->fill, cellAt (0, 28), alt);
-                click (e->fill, cellAt (0, 28), ctrl);
+                click (e->fill, cellAt (0, 28), right);
                 want = five; want[28] = {};
-                check (now == want && e->fill.targets()[0] == 1u << 26, "Ctrl + click silences one cell, the rest stays selected");
+                check (now == want && e->fill.targets()[0] == 1u << 26, "right-click silences one cell, the rest stays selected");
                 p.undo();
                 check (now == five, "one undo step");
-                drag ({ 25, 29 }, ctrl);
+                drag ({ 25, 29 }, right);
                 want = five; for (size_t c = 26; c < 30; ++c) want[c] = {};
-                check (now == want && p.project().fill().layers[2].cuts == other, "Ctrl + drag silences all cells between two mouse events, also from an empty one");
+                check (now == want && p.project().fill().layers[2].cuts == other, "right-drag silences all cells between two mouse events, also from an empty one");
                 p.undo();
                 check (now == five, "one undo step for the whole drag");
                 {
                     const auto t = juce::Time::getCurrentTime();
-                    auto ev = [&] (int l, int c) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), cellAt (l, c), ctrl, 1.0f, 0, 0, 0, 0, &e->fill, &e->fill, t, cellAt (0, 27), t, 1, true); };
+                    auto ev = [&] (int l, int c) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), cellAt (l, c), right, 1.0f, 0, 0, 0, 0, &e->fill, &e->fill, t, cellAt (0, 27), t, 1, true); };
                     e->fill.mouseDown (ev (0, 27)); e->fill.mouseDrag (ev (2, 27)); e->fill.mouseDrag (ev (2, 27).withNewPosition (juce::Point<float> (-50.0f, 5000.0f))); e->fill.mouseUp (ev (2, 27));
                     check (now[27].vel == 0 && now[26] == five[26] && now[28] == five[28] && p.project().fill().layers[2].cuts[27].vel == 0, "over several layers, and out of the window");
                     p.undo();
@@ -1791,13 +1813,20 @@ int main (int argc, char** argv)
                     drag (x (4), x (4)); check (now2 (4) == 0, "click again: off");
                     if (page == 3) { drag (x (15), x (13)); check (now2 (15) == 0 && now2 (13) == 100, "a riser moves to before the bar line"); drag (x (13), x (15)); }
                     drag (x (8), x (11)); check (now2 (8) == 100 && now2 (9) == 100 && now2 (11) == 100, "paint");
-                    drag (x (12), x (9), juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier); check (now2 (8) == 100 && now2 (9) == 0 && now2 (11) == 0, "Ctrl + drag: off");
+                    drag (x (12), x (9), juce::ModifierKeys::rightButtonModifier); check (now2 (8) == 100 && now2 (9) == 0 && now2 (11) == 0, "right-drag: off");
+                    const int ctrlDrag = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier;
+                    drag (x (8), x (11), ctrlDrag); check (now2 (8) == 100 && now2 (11) == 100 && now2 (9) == 0, "Ctrl + drag: a copy");
+                    p.undo(); check (now2 (8) == 100 && now2 (11) == 0, "one undo step");
+                    drag (x (8), x (8), ctrlDrag); check (now2 (8) == 100, "Ctrl + click: nothing");
                     drag (v.row (1).getCentre().toFloat(), v.row (1).getCentre().toFloat()); pump (50);
                     check (v.rows() == 2 && e->selected == v.slot (1), "Add layer");
                     juce::Component from;
                     v.itemDropped ({ "sample:" + ph.file.getFullPathName(), &from, v.row (2).getCentre() });
                     check (v.rows() == 3 && e->selected == v.slot (2) && p.project().at (v.slot (2)).path == ph.file.getFullPathName(), "a sound dropped on Add layer");
                     pump (50);
+                    drag (x (8), v.cell (2, 6).getCentre(), ctrlDrag);
+                    check (now2 (8) == 100 && v.data().rows[2].steps[6] == 100 && e->selected == v.slot (2), "Ctrl + drag: a copy on another layer");
+                    p.undo(); pump (50);
                     shoot (juce::String (argv[2]).replace (".png", page == 2 ? "-cymbals.png" : "-risers.png"));
                     while (v.hasAddRow()) v.addRow();
                     ed->setSize (1040, 620); pump (50);

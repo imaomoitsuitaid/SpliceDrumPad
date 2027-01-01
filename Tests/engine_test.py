@@ -39,6 +39,7 @@ for q, vid in enumerate([x['id'] for x in v['voices']]):
         print('  note', i, round(hz, 1), 'Hz, wanted', round(want, 1)); assert abs(hz / want - 1) < .03
     keep[vid] = audio
 one = v['voices'][0]['id']
+song(dict(seq=19, singer=one, bpm=140, notes=notes('からき', 0) + notes(['か', '+', 'ら'], 3)))       # (only the last song is kept)
 got = song(dict(seq=20, singer=one, bpm=140, notes=notes('からき', 0) + notes(['か', 'ら', 'ら'], 3)))
 n = sum(isinstance(g, tuple) for g in got); print('after one changed lyric:', n, 'phrase(s) sung'); assert n == 1
 got = song(dict(seq=21, singer=one, bpm=140, notes=notes(['か', '漢', 'ら'])))

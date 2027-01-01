@@ -140,6 +140,8 @@ namespace UtauTrack {
             }
             voice.EnsureLoaded();
             if (!voice.Loaded) throw new Exception("この音源は読み込めませんでした");
+            if (voice.SingerType == USingerType.Classic && voice.Otos.Count == 0) throw new Exception("この音源のフォルダーには、歌える音がありません");
+            Voices.FillGaps(voice);
 
             UProject project = null!;
             UVoicePart part = null!;

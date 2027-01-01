@@ -37,5 +37,8 @@ def voice(root, name, vcv):
                 f = f'{"x" if before == "-" else before}_{r}'
                 save(os.path.join(d, f + '.wav'), sing([('s', '', .4) if before == '-' else ('v', before, .4)] + cons + [('v', v, .8)], 220))
                 oto.append(f'{f}.wav={before} {k},150,350,-900,300,100')
+    if not vcv:                     # a prefix.map without C4, as some real voices have; C4 must sing all the same
+        names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+        open(os.path.join(d, 'prefix.map'), 'w', encoding='cp932').write(''.join(f'{names[t % 12]}{t // 12 - 1}\t\t\n' for t in range(107, 23, -1) if t != 60))
     open(os.path.join(d, 'oto.ini'), 'w', encoding='cp932').write('\n'.join(oto))
 voice(sys.argv[1], 'テスト単独音', False); voice(sys.argv[1], 'テスト連続音', True)

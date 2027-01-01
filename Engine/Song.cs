@@ -117,6 +117,19 @@ namespace UtauTrack {
             return PhonemizerFactory.Get(typeof(DefaultPhonemizer)).Create();
         }
 
+        /// <summary>A pitch that prefix.map leaves out would be silent: it takes the samples of its nearest neighbour.</summary>
+        public static void FillGaps(USinger voice) {
+            if (voice.SingerType != USingerType.Classic || voice.Subbanks == null) return;
+            foreach (var color in voice.Subbanks.GroupBy(s => s.Color ?? "")) {
+                var there = color.SelectMany(s => s.toneSet.Select(tone => (tone, bank: s))).ToArray();
+                if (there.Length == 0) continue;
+                for (int tone = 24; tone <= 107; tone++) {
+                    if (there.Any(t => t.tone == tone)) continue;
+                    there.OrderBy(t => Math.Abs(t.tone - tone)).ThenByDescending(t => t.tone).First().bank.toneSet.Add(tone);
+                }
+            }
+        }
+
         public static string[] Colors(USinger voice) => voice.Subbanks == null ? Array.Empty<string>()
             : voice.Subbanks.Select(s => s.Color ?? "").Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray();
     }

@@ -1,5 +1,6 @@
 # Lets the installed engine sing one line with every voice on this PC; needs no REAPER. Prints one line per voice. (ASCII only: Windows PowerShell)
-param([string]$Engine = (Get-ChildItem "$env:LOCALAPPDATA\UtauTrack\engine\*\UtauTrackEngine.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName)
+# Three places in each note: Hz (how periodic: 1 = a clear pitch, near 0 = noise).
+param([string]$Only = '*', [string]$Engine = (Get-ChildItem "$env:LOCALAPPDATA\UtauTrack\engine\*\UtauTrackEngine.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -TypeDefinition @'
@@ -10,11 +11,14 @@ public static class Sound {
         double sum = 0; foreach (var f in x) sum += f * f;
         string s = "rms " + Math.Sqrt(sum / Math.Max(1, x.Length)).ToString("0.000") + ", Hz";
         for (int n = 0; n < 4; n++) {
-            int a = (int)((1.25 + n * .5 - start) * 44100); if (a < 0 || a + 4000 > x.Length) { s += " -"; continue; }
-            var r = new double[500]; double top = 0;
-            for (int l = 60; l < 500; l++) { for (int i = 0; i < 3000; i++) r[l] += x[a + i] * x[a + i + l]; top = Math.Max(top, r[l]); }
-            double hz = 0; for (int l = 61; l < 499 && hz == 0; l++) if (r[l] > .85 * top && r[l] >= r[l - 1] && r[l] >= r[l + 1]) hz = 44100.0 / l;
-            s += " " + hz.ToString("0");
+            s += " ";
+            foreach (double at in new[] { .15, .25, .35 }) {
+                int a = (int)((1 + at + n * .5 - start) * 44100); if (a < 0 || a + 3000 > x.Length) { s += "-/"; continue; }
+                Func<int, double> r = l => { double c = 0, p = 1e-9, q = 1e-9; for (int i = 0; i < 2000; i++) { c += x[a + i] * x[a + i + l]; p += x[a + i] * x[a + i]; q += x[a + i + l] * x[a + i + l]; } return c / Math.Sqrt(p * q); };
+                double top = 0; for (int l = 88; l < 500; l++) top = Math.Max(top, r(l));
+                double hz = 0; for (int l = 88; l < 499 && hz == 0; l++) { double c = r(l); if (c > .9 * top && c >= r(l - 1) && c >= r(l + 1)) hz = 44100.0 / l; }
+                s += hz.ToString("0") + "(" + top.ToString("0.00") + ")/";
+            }
         }
         return s;
     }
@@ -30,6 +34,7 @@ $null = Frame; $voices = Frame
 "$($voices.voices.Count) voices in $($voices.folder). Wanted Hz: 262 294 330 262"
 $words = [string][char]0x304B, [string][char]0x3089, [string][char]0x304D, [string][char]0x3089; $pitches = 60, 62, 64, 60; $seq = 0
 foreach ($voice in $voices.voices) {
+    if ($voice.name -notlike $Only) { continue }
     $seq++; $clock = [Diagnostics.Stopwatch]::StartNew(); $start = 0; $sound = @(); $plan = $null; $problem = ''
     $notes = 0..3 | ForEach-Object { @{ s = 1 + $_ * .5; e = 1.5 + $_ * .5; p = $pitches[$_]; v = 100; l = $words[$_] } }
     Send @{ type = 'song'; seq = $seq; singer = $voice.id; bpm = 120; notes = @($notes) }

@@ -1,0 +1,77 @@
+name: utautrack
+# Every push: engine, plug-in, tests, a real REAPER. A commit message with [release] publishes v<VERSION> when all of it passed.
+on: { push: {} }
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Engine
+        shell: bash
+        run: |
+          dotnet publish Engine -c Release -r win-x64 -p:UtFor=windows --self-contained -o build/engine 2>&1 | grep -vi warning | tail -5
+          ls build/engine | wc -l; du -sh build/engine; ls build/engine/worldline.dll build/engine/UtauTrackEngine.exe
+      - name: Engine test
+        shell: bash
+        timeout-minutes: 5
+        env: { PYTHONUTF8: 1 }
+        run: |
+          python Tests/make_voice.py "$(cygpath -w "$PWD/t/uv")"
+          UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")" UTAUTRACK_DATA="$(cygpath -w "$PWD/t/data")" python Tests/engine_test.py build/engine/UtauTrackEngine.exe
+      - name: Plug-in
+        run: |
+          cmake -B build/p -A x64 -DUT_BUILD_TESTS=ON
+          cmake --build build/p --config Release --parallel --target PluginTest
+          cmake -B build/r -A x64
+          cmake --build build/r --config Release --parallel --target UtauTrack_Bundle
+      - name: Plug-in test
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          mkdir -p t/home/engine shots; cp -r build/engine "t/home/engine/$v"
+          export UTAUTRACK_HOME="$(cygpath -w "$PWD/t/home")" UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")" UTAUTRACK_DATA="$(cygpath -w "$PWD/t/data")"
+          build/p/PluginTest_artefacts/Release/PluginTest.exe shots/window.png
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $v = (Get-Content VERSION).Trim()
+          & $iscc /Q "/DAppVersion=$v" "/DBundleDir=$PWD\build\r\bundle" "/DEngineDir=$PWD\build\engine" installer\UtauTrack.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+      - name: REAPER
+        shell: bash
+        timeout-minutes: 8
+        env: { PYTHONUTF8: 1 }
+        run: |
+          curl -sSfL -o reaper.exe https://www.reaper.fm/files/7.x/reaper773_x64-install.exe
+          MSYS_NO_PATHCONV=1 ./reaper.exe /S /PORTABLE '/D=C:\reaper'; sleep 12
+          printf '[audioconfig]\r\nmode=4\r\n[REAPER]\r\nerrnowarn=255\r\nverchk=0\r\n' >> /c/reaper/reaper.ini
+          MSYS_NO_PATHCONV=1 dist/UtauTrack-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 2
+          ls "$LOCALAPPDATA/Programs/Common/VST3" "$LOCALAPPDATA/UtauTrack/engine"
+          export UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")"
+          python Tests/reaper/run.py 'C:\reaper\reaper.exe' shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+      - name: Pictures of the tests, where they can be looked at
+        if: always()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view utautrack-test -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create utautrack-test -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false -t "UTAU Track test pictures" -n "Made by the automatic tests."
+          gh release upload utautrack-test shots/* --clobber -R "$GITHUB_REPOSITORY"
+      - name: Release
+        if: contains(github.event.head_commit.message, '[release]')
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          gh release create "utautrack-v$v" dist/UtauTrack-Setup.exe -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false -t "UTAU Track $v" -n "REAPERのMIDIに歌詞をのせて、OpenUtauの音源に歌わせるVST3。UtauTrack-Setup.exe を実行してください。"

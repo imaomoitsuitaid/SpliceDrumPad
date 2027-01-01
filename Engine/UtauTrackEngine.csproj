@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>UtauTrackEngine</AssemblyName>
+    <RootNamespace>UtauTrack</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Core\**" />
+    <ProjectReference Include="..\upstream\OpenUtau.Core\OpenUtau.Core.csproj" />
+    <ProjectReference Include="..\upstream\OpenUtau.Plugin.Builtin\OpenUtau.Plugin.Builtin.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\upstream\runtimes\win-x64\native\*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="'$(UtFor)' == 'windows' or $([MSBuild]::IsOSPlatform('Windows'))" />
+    <None Include="..\upstream\runtimes\linux-x64\native\*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="'$(UtFor)' != 'windows' and $([MSBuild]::IsOSPlatform('Linux'))" />
+  </ItemGroup>
+</Project>

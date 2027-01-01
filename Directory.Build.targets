@@ -1,0 +1,23 @@
+<Project>
+  <!-- OpenUtau itself stays untouched in upstream/. Two things are changed from here: where it keeps its files
+       (Engine/Core/PathManager.cs), and that the engine may use its internal classes. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core'">
+    <InternalsVisibleTo Include="UtauTrackEngine" />
+    <Compile Remove="Util\PathManager.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Engine\Core\PathManager.cs" Link="Util\PathManager.cs" />
+  </ItemGroup>
+  <!-- OpenUtau picks its packages by the computer it is built on. UtFor=windows: for Windows, built anywhere. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core' and '$(UtFor)' == 'windows' and !$([MSBuild]::IsOSPlatform('Windows'))">
+    <PackageReference Remove="Microsoft.ML.OnnxRuntime.Gpu.Linux" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.23.0" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core' and '$(UtFor)' == 'windows'">
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'UtauTrackEngine'">
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <WarningLevel>0</WarningLevel>
+    <NoWarn>$(NoWarn);CS0414;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
+  </PropertyGroup>
+</Project>

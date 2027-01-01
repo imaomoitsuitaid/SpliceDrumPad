@@ -61,6 +61,12 @@ jobs:
           ls "$LOCALAPPDATA/Programs/Common/VST3" "$LOCALAPPDATA/UtauTrack/engine"
           export UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")"
           python Tests/reaper/run.py 'C:\reaper\reaper.exe' shots
+      - name: Every voice, as on the user's PC
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          $env:UTAUTRACK_OPENUTAU = "$PWD\t\uv"
+          powershell -ExecutionPolicy Bypass -File Tests\voices.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }

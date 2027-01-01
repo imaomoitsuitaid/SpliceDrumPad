@@ -25,12 +25,12 @@ jobs:
           python Tests/make_voice.py "$(cygpath -w "$PWD/t/uv")"
           UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")" UTAUTRACK_DATA="$(cygpath -w "$PWD/t/data")" python Tests/engine_test.py build/engine/UtauTrackEngine.exe
       - name: Plug-in
+        if: ${{ !cancelled() }}
         run: |
           cmake -B build/p -A x64 -DUT_BUILD_TESTS=ON
-          cmake --build build/p --config Release --parallel --target PluginTest
-          cmake -B build/r -A x64
-          cmake --build build/r --config Release --parallel --target UtauTrack_Bundle
+          cmake --build build/p --config Release --parallel --target PluginTest UtauTrack_Bundle
       - name: Plug-in test
+        if: ${{ !cancelled() }}
         shell: bash
         timeout-minutes: 5
         run: |
@@ -39,15 +39,17 @@ jobs:
           export UTAUTRACK_HOME="$(cygpath -w "$PWD/t/home")" UTAUTRACK_OPENUTAU="$(cygpath -w "$PWD/t/uv")" UTAUTRACK_DATA="$(cygpath -w "$PWD/t/data")"
           build/p/PluginTest_artefacts/Release/PluginTest.exe shots/window.png
       - name: Installer
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           $v = (Get-Content VERSION).Trim()
-          & $iscc /Q "/DAppVersion=$v" "/DBundleDir=$PWD\build\r\bundle" "/DEngineDir=$PWD\build\engine" installer\UtauTrack.iss
+          & $iscc /Q "/DAppVersion=$v" "/DBundleDir=$PWD\build\p\bundle" "/DEngineDir=$PWD\build\engine" installer\UtauTrack.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
       - name: REAPER
+        if: ${{ !cancelled() }}
         shell: bash
         timeout-minutes: 8
         env: { PYTHONUTF8: 1 }

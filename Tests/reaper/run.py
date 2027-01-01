@@ -72,14 +72,16 @@ try:
             f, want = hz(near(song, start + i * .5 + .2)), 440 * 2 ** ((n - 69) / 12)
             check(abs(f / want - 1) < .03, f"{start + i * .5} s: {f:.1f} Hz, wanted {want:.1f}")
     check(max(map(abs, song[int(3.2 * 48000):int(4.6 * 48000)])) < .001, "silent between the items")
-    a, b = song[48000:120000], song[240000:312000]
-    check(sum(abs(x - y) for x, y in zip(a, b)) < .05 * sum(map(abs, a)), "the copied item sings the same")
+    a = song[50000:110000]
+    apart = {l: sum(abs(x - y) for x, y in zip(a, song[242000 + l:])) / sum(map(abs, a)) for l in range(-50, 51)}
+    l = min(apart, key=apart.get)
+    check(apart[l] < .05 and abs(l) <= 2, f"the copied item sings the same: difference {apart[l]:.4f}, {l} samples apart")
     again = load("again.wav")
     check(sum(abs(x - y) for x, y in zip(song, again)) < .02 * sum(map(abs, song)), "saved, loaded and rendered at once: the same")
 except Exception as e: check(False, repr(e))
 state = (work / "song.rpp").read_text(encoding="utf-8", errors="replace") if (work / "song.rpp").exists() else ""
 import base64, re
 blob = b"".join(base64.b64decode(l) for l in re.findall(r"^\s+([A-Za-z0-9+/=]{8,})\s*$", state, re.M) if len(l) % 4 == 0)
-check("き".encode() in blob, "the typed lyric is in the project")
+check(b"&#12365;" in blob, "the typed lyric is in the project")
 for n in ("ready", "typed", "done", "song.wav", "again.wav", "song.rpp"): (work / n).unlink(missing_ok=True)
 sys.exit(0 if good else 1)

@@ -1,4 +1,33 @@
 #include "Singer.h"
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #include <winsock2.h>
+ #include <windows.h>
+#else
+ #include <sys/socket.h>
+#endif
+
+// The engine's process. On Windows not juce::ChildProcess: that one hands down every handle, so one plug-in's engine
+// would hold the connection of another plug-in open, which then never ends.
+struct EngineProcess
+{
+   #if JUCE_WINDOWS
+    PROCESS_INFORMATION info {};
+    ~EngineProcess() { if (info.hProcess != nullptr) { CloseHandle (info.hThread); CloseHandle (info.hProcess); } }
+    bool start (const juce::File& exe, const juce::String& arguments)
+    {
+        STARTUPINFOW si {};
+        si.cb = sizeof (si);
+        std::wstring line ((exe.getFullPathName().quoted() + " " + arguments).toWideCharPointer());
+        return CreateProcessW (nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &info) != 0;
+    }
+    bool isRunning() const { return WaitForSingleObject (info.hProcess, 0) == WAIT_TIMEOUT; }
+   #else
+    juce::ChildProcess process;
+    bool start (const juce::File& exe, const juce::String& arguments) { return process.start (exe.getFullPathName().quoted() + " " + arguments, 0); }
+    bool isRunning() const { return process.isRunning(); }
+   #endif
+};
 
 static juce::File dataFolder()
 {
@@ -43,7 +72,7 @@ Singer::~Singer()
     signalThreadShouldExit();
     {
         const juce::ScopedLock l (writing);
-        if (connection != nullptr) connection->close();     // the engine ends with it
+        if (connection != nullptr) ::shutdown (connection->getRawSocketHandle(), 2);    // wakes the thread; the engine ends with it
     }
     stopThread (5000);
 }
@@ -67,11 +96,11 @@ void Singer::run()
         sendChangeMessage();
 
         juce::StreamingSocket listener;
-        juce::ChildProcess process;
+        EngineProcess process;
         const auto token = juce::Uuid().toString();
         const auto began = juce::Time::getMillisecondCounter();
         if (listener.createListener (0, "127.0.0.1")
-            && process.start (juce::StringArray { engine.getFullPathName(), juce::String (listener.getBoundPort()), token }, 0))
+            && process.start (engine, juce::String (listener.getBoundPort()) + " " + token))
         {
             while (! threadShouldExit() && process.isRunning() && juce::Time::getMillisecondCounter() - began < 60000)
             {
@@ -320,13 +349,16 @@ void Singer::play (juce::AudioBuffer<float>& out, double seconds, bool isPlaying
         now = arrangement;
     }
     if (std::abs (seconds - expected) > 0.002) gain = 0;    // a jump: fade in, it may be in the middle of a word
+    auto at = (juce::int64) std::llround (seconds * r);
+    if (gain > 0 && std::abs (at - next) <= 1) at = next;   // no click where the host's seconds round up once and down once
+    next = at + n;
     expected = seconds + n / r;
     if (now != nullptr)
     {
         auto* d = out.getWritePointer (0);
         for (auto& p : *now)
         {
-            const auto from = (juce::int64) std::llround ((seconds - p.start) * r), size = (juce::int64) p.sound->size();
+            const auto from = at - (juce::int64) std::llround (p.start * r), size = (juce::int64) p.sound->size();
             if (from >= size || from + n <= 0) continue;
             const int a = (int) juce::jmax ((juce::int64) 0, -from), b = (int) juce::jmin ((juce::int64) n, size - from);
             juce::FloatVectorOperations::add (d + a, p.sound->data() + from + a, b - a);

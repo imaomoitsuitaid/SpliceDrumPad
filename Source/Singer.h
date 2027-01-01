@@ -76,6 +76,7 @@ private:
     std::shared_ptr<const Arrangement> arrangement;
     std::vector<std::shared_ptr<const Arrangement>> retired;    // let go of when the audio thread has
     std::atomic<double> playRate { 44100 };
+    juce::int64 next = 0;
     double expected = -1;
     float gain = 0;
 
